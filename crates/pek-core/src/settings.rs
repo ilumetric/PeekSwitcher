@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::layout::Lang;
 use crate::text::fold_str;
 
 /// A word becomes an exception after its correction has been changed back by hand this many times.
@@ -32,6 +33,10 @@ pub struct Settings {
     pub typo_level: u8,
     /// Restore «ё» where it is certain.
     pub yo: bool,
+    /// Replace the Russian spelling of English terms with the term («кьюб» -> "cube").
+    pub translate: bool,
+    /// The pairs for that: Russian word, English replacement.
+    pub translations: Vec<(String, String)>,
     /// Two quick spaces after a word put a period, like on macOS.
     pub double_space_period: bool,
     /// Start a sentence with a capital letter after . ! ?
@@ -69,6 +74,8 @@ impl Default for Settings {
             typo_fix: true,
             typo_level: 1,
             yo: true,
+            translate: true,
+            translations: [("кьюб", "cube"), ("пивот", "pivot")].map(|(a, b)| (a.into(), b.into())).to_vec(),
             double_space_period: true,
             capitalize: true,
             single_shift: false,
@@ -108,6 +115,8 @@ impl Settings {
             *w = w.trim().to_string();
         }
         let mut seen = HashSet::new();
+        self.translations.retain(|(ru, en)| !ru.is_empty() && !en.is_empty() && seen.insert(fold_str(ru)));
+        let mut seen = HashSet::new();
         self.exception_words.retain(|w| !w.is_empty() && seen.insert(fold_str(w)));
         self.rejected_words.retain(|(w, _)| !seen.contains(w));
         let extra = self.rejected_words.len().saturating_sub(MAX_CANDIDATES);
@@ -123,6 +132,23 @@ impl Settings {
         if !word.is_empty() && !self.exception_words.iter().any(|w| fold_str(w) == folded) {
             self.exception_words.push(word.to_string());
         }
+    }
+
+    /// Adds a pair, or replaces the one for the same Russian word. The two words may come in
+    /// either order. Returns whether the pair makes sense.
+    pub fn add_translation(&mut self, a: &str, b: &str) -> bool {
+        let russian = |s: &str| s.chars().any(|c| Lang::Ru.is_letter(c));
+        let (a, b) = (a.trim(), b.trim());
+        let (ru, en) = if russian(a) { (a, b) } else { (b, a) };
+        if !russian(ru) || russian(en) || en.is_empty() || ru.contains(char::is_whitespace) {
+            return false;
+        }
+        let pair = (ru.to_string(), en.to_string());
+        match self.translations.iter_mut().find(|(w, _)| fold_str(w) == fold_str(ru)) {
+            Some(existing) => *existing = pair,
+            None => self.translations.push(pair),
+        }
+        true
     }
 
     /// Counts a correction the user changed back by hand. Returns whether the word has
@@ -165,6 +191,18 @@ mod tests {
         assert_eq!(s.exception_words, ["Ещё", "foo"]);
         s.exception_words = ["a", "b", "A"].map(String::from).to_vec();
         assert_eq!(s.normalized().exception_words, ["a", "b"]);
+    }
+
+    #[test]
+    fn translations_are_checked_and_replaced() {
+        let mut s = Settings { translations: vec![], ..Settings::default() };
+        assert!(s.add_translation("кьюб", "box"));
+        assert!(s.add_translation(" cube ", "Кьюб"), "either order");
+        assert_eq!(s.translations, [("Кьюб".to_string(), "cube".to_string())]);
+        for (a, b) in [("кьюб", ""), ("", "cube"), ("cube", "box"), ("кьюб", "куб"), ("два слова", "words")] {
+            assert!(!s.add_translation(a, b), "{a} {b}");
+        }
+        assert_eq!(s.translations.len(), 1);
     }
 
     #[test]

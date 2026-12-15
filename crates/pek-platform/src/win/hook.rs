@@ -43,6 +43,7 @@ struct Ctx {
     timer: usize,
     fg: usize,
     fg_excluded: bool,
+    fg_own: bool,
     caps_key_down: bool,
 }
 
@@ -71,6 +72,7 @@ pub fn run(shared: Arc<Shared>, engine: Engine, jobs: mpsc::Sender<Job>, ready: 
                 timer: 0,
                 fg: 0,
                 fg_excluded: false,
+                fg_own: false,
                 caps_key_down: false,
             })
         });
@@ -241,9 +243,11 @@ fn on_keyboard(msg: u32, kb: &KBDLLHOOKSTRUCT) -> bool {
             if hwnd as usize != ctx.fg {
                 ctx.fg = hwnd as usize;
                 ctx.fg_excluded = system::is_excluded(hwnd, &ctx.shared);
+                ctx.fg_own = system::is_own(hwnd);
             }
             let shared = &ctx.shared;
             let silent = ctx.fg_excluded
+                || (ctx.fg_own && shared.mute_own.load(Ordering::Relaxed))
                 || shared.paused.load(Ordering::Relaxed)
                 || (shared.games.load(Ordering::Relaxed) && system::game_focused(hwnd));
             let ev = KeyEvent {

@@ -8,7 +8,7 @@
 //! While a correction job runs, the user's new keystrokes are held back and replayed after it
 //! in the original order, so fast typing never interleaves with the correction.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::detect::{self, Context, Decision};
@@ -16,7 +16,7 @@ use crate::keys::Code;
 use crate::layout::{Lang, Layouts};
 use crate::model::Model;
 use crate::settings::Settings;
-use crate::text::{fold_str, is_abbreviation, is_clean_word, word_bounds};
+use crate::text::{apply_case, case_of, fold_str, is_abbreviation, is_clean_word, word_bounds, Case};
 use crate::typo;
 
 /// One keystroke of typed text: the physical key, modifiers and the layout it was typed in.
@@ -131,6 +131,8 @@ pub struct EngineConfig {
     pub double_space_period: bool,
     pub capitalize: bool,
     pub exceptions: HashSet<String>,
+    /// Folded Russian word -> its English replacement; empty when turned off.
+    pub translations: HashMap<String, String>,
 }
 
 impl EngineConfig {
@@ -146,6 +148,10 @@ impl EngineConfig {
             double_space_period: s.double_space_period,
             capitalize: s.capitalize,
             exceptions: s.exception_words.iter().map(|w| fold_str(w)).collect(),
+            translations: match s.translate {
+                true => s.translations.iter().map(|(ru, en)| (fold_str(ru), en.clone())).collect(),
+                false => HashMap::new(),
+            },
         }
     }
 }
@@ -171,6 +177,8 @@ struct Entry {
     defer: bool,
     /// We do not know the keys for this text (e.g. an unmappable character).
     opaque: bool,
+    /// Replaced from the user's own list: there is nothing to learn when it is undone.
+    translated: bool,
 }
 
 /// A corrected word the user has gone back to edit or erase.
@@ -180,11 +188,17 @@ struct Rework {
     typed: String,
     /// What we made of it.
     fixed: String,
+    translated: bool,
 }
 
 impl Entry {
     fn lang(&self) -> Option<Lang> {
         self.strokes.last().map(|s| s.lang)
+    }
+
+    /// The language being typed: an English term put into Russian text does not change it.
+    fn context(&self) -> Option<Lang> {
+        if self.translated { Some(Lang::Ru) } else { self.lang() }
     }
 }
 
@@ -329,6 +343,7 @@ struct Plan {
     lang: Lang,
     switched: bool,
     typo_fixed: bool,
+    translated: bool,
     learn: Option<String>,
 }
 
@@ -692,7 +707,7 @@ impl Engine {
     }
 
     fn rework_of(&self, e: &Entry) -> Option<Rework> {
-        Some(Rework { typed: e.learn.clone()?, fixed: self.core_word(&e.strokes)? })
+        Some(Rework { typed: e.learn.clone()?, fixed: self.core_word(&e.strokes)?, translated: e.translated })
     }
 
     /// The word on screen without the punctuation around it.
@@ -757,7 +772,9 @@ impl Engine {
             if word.is_some_and(|w| w != r.fixed && fold_str(&w) == r.typed) {
                 // The user insists on what they typed: do not correct it again.
                 manual = true;
-                out.actions.push(Action::Rejected(r.typed));
+                if !r.translated {
+                    out.actions.push(Action::Rejected(r.typed));
+                }
             }
         }
         let capitalize = std::mem::take(&mut self.cur_sentence);
@@ -768,7 +785,7 @@ impl Engine {
                 let shown = self.render(&strokes);
                 self.sentence = shown.as_deref().is_some_and(ends_sentence);
                 let opaque = shown.is_none();
-                self.push_entry(Entry { strokes, trailing: vec![trigger], original: None, learn: None, defer, opaque });
+                self.push_entry(Entry { strokes, trailing: vec![trigger], original: None, learn: None, defer, opaque, translated: false });
                 if ends_line {
                     self.run.clear();
                 }
@@ -809,14 +826,15 @@ impl Engine {
             ops.push(Op::Switch(plan.lang));
         }
         ops.push(Op::Type(items, plan.lang));
-        if plan.typo_fixed && !plan.switched {
+        if (plan.typo_fixed || plan.translated) && !plan.switched {
             ops.push(Op::Sound(Sound::Typo));
         }
         self.swallow(ev.code, out);
         self.start_job(ops, ev.time, out);
 
         self.sentence = ends_sentence(&plan.result);
-        let result = self.strokes_for(&plan.result, plan.lang, ev.caps);
+        let shown_lang = if plan.translated { Lang::En } else { plan.lang };
+        let result = self.strokes_for(&plan.result, shown_lang, ev.caps);
         self.push_entry(Entry {
             opaque: result.is_none(),
             strokes: result.unwrap_or_default(),
@@ -824,6 +842,7 @@ impl Engine {
             original: Some(strokes),
             learn: plan.learn,
             defer: false,
+            translated: plan.translated,
         });
         if ends_line {
             self.run.clear();
@@ -869,8 +888,14 @@ impl Engine {
         let mut lang = from;
         let mut switched = false;
         let mut defer = false;
-        if self.cfg.auto && !manual {
-            let ctx = Context { prev: self.run.last().and_then(Entry::lang), exceptions: &self.cfg.exceptions };
+        // The user's own terms are known to be Russian words, whatever the detector thinks:
+        // "rm.," is «кьюб», although "rm" is in the English dictionary.
+        let listed = !manual && self.is_listed_term(strokes, &shown_chars[s0..e0]);
+        if listed && from == Lang::En && self.cfg.auto {
+            lang = Lang::Ru;
+            switched = true;
+        } else if self.cfg.auto && !manual && !listed {
+            let ctx = Context { prev: self.run.last().and_then(Entry::context), exceptions: &self.cfg.exceptions };
             match detect::decide(&self.model, &self.layouts, strokes, from, &ctx) {
                 Decision::Switch => {
                     lang = from.other();
@@ -886,7 +911,16 @@ impl Engine {
         let mut word: String = chars[s..e].iter().collect();
         let mut typo_fixed = false;
         let mut yo_fixed = false;
-        let exception = self.cfg.exceptions.contains(&fold_str(&word));
+        // The list is the user's explicit wish: it goes before exceptions and corrections.
+        let term = (lang == Lang::Ru && !manual).then(|| self.cfg.translations.get(&fold_str(&word))).flatten();
+        let translated = term.is_some();
+        if let Some(term) = term {
+            word = match case_of(&word) {
+                Case::Mixed => term.clone(),
+                case => apply_case(term, case),
+            };
+        }
+        let exception = translated || self.cfg.exceptions.contains(&fold_str(&word));
         if !word.is_empty() && !exception && is_clean_word(&chars[s..e], lang) {
             let data = self.model.lang(lang);
             if self.cfg.typo && !manual {
@@ -914,8 +948,21 @@ impl Engine {
             return Err(defer);
         }
         // An exception would not stop a sentence from starting with a capital letter.
-        let learn = learn.filter(|_| switched || typo_fixed || yo_fixed);
-        Ok(Plan { result, lang, switched, typo_fixed, learn })
+        let learn = learn.filter(|_| switched || typo_fixed || yo_fixed || translated);
+        Ok(Plan { result, lang, switched, typo_fixed, translated, learn })
+    }
+
+    /// The keystrokes spell a Russian word from the translation list. `shown` is the word as
+    /// typed: an English word of the same length is left alone.
+    fn is_listed_term(&self, strokes: &[Stroke], shown: &[char]) -> bool {
+        if self.cfg.translations.is_empty() {
+            return false;
+        }
+        let Some(russian) = self.core_word(&retarget(strokes, Lang::Ru)) else { return false };
+        let typed_russian = strokes[0].lang == Lang::Ru;
+        let english_word =
+            || shown.len() >= russian.chars().count() && self.model.en.words.word(&shown.iter().collect::<String>()).is_some();
+        self.cfg.translations.contains_key(&fold_str(&russian)) && (typed_russian || !english_word())
     }
 
     /// Double Shift: convert the word being typed, the last word, or the selection.
@@ -947,7 +994,7 @@ impl Engine {
             let entry = self.run.pop().unwrap();
             let (target_strokes, learned) = match &entry.original {
                 // Undo our own change and remember not to repeat it.
-                Some(orig) => (orig.clone(), entry.learn.clone()),
+                Some(orig) => (orig.clone(), entry.learn.clone().filter(|_| !entry.translated)),
                 None => {
                     let target = entry.lang().unwrap().other();
                     (retarget(&entry.strokes, target), None)
@@ -977,6 +1024,7 @@ impl Engine {
                 learn: None,
                 defer: false,
                 opaque: false,
+                translated: false,
             });
             self.start_job(ops, ev.time, out);
             return;

@@ -27,6 +27,7 @@ export global S {
     in-out property <bool> typo: true;
     in-out property <int> level: 1;
     in-out property <bool> yo: true;
+    in-out property <bool> translate: true;
     in-out property <bool> period: true;
     in-out property <bool> capital: true;
     in-out property <bool> sounds: true;
@@ -39,6 +40,7 @@ export global S {
     in-out property <bool> games: true;
     in property <[string]> apps;
     in property <[string]> words;
+    in property <[string]> translations;
     in property <[string]> running;
     in property <string> layout: "EN";
     in property <string> banner;
@@ -48,6 +50,10 @@ export global S {
     callback remove-app(int);
     callback add-words(string);
     callback remove-word(int);
+    // Returns false when the pair makes no sense (no Russian word, no replacement...).
+    callback add-translation(string, string) -> bool;
+    callback remove-translation(int);
+    callback settings-toggled(bool);
     callback play(string);
     callback open-sounds();
     callback refresh-running();
@@ -304,54 +310,92 @@ component Tags inherits FlexboxLayout {
     }
 }
 
+component Input inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+    border-radius: 17px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.text3 : Theme.border;
+    horizontal-stretch: 1;
+    public function focus-input() {
+        input.focus();
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        input := TextInput {
+            color: Theme.text;
+            font-size: 13.5px;
+            vertical-alignment: center;
+            single-line: true;
+            accepted => { root.accepted(); }
+        }
+    }
+    if input.text == "": Text {
+        x: 14px;
+        text: root.placeholder;
+        color: Theme.text3;
+        font-size: 13.5px;
+        vertical-alignment: center;
+    }
+}
+
+component AddButton inherits Rectangle {
+    callback clicked();
+    width: label.preferred-width + 28px;
+    border-radius: 17px;
+    background: Theme.text;
+    label := Text {
+        text: S.en ? "Add" : "Добавить";
+        color: Theme.bg;
+        font-size: 13.5px;
+        font-weight: 600;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A Russian word and its English replacement.
+component PairField inherits Rectangle {
+    height: 46px;
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 6px;
+        ru := Input {
+            placeholder: S.en ? "Russian: кьюб" : "по-русски: кьюб";
+            accepted => { en.focus-input(); }
+        }
+        en := Input {
+            placeholder: S.en ? "English: cube" : "по-английски: cube";
+            accepted => { root.send(); }
+        }
+        AddButton { clicked => { root.send(); } }
+    }
+    function send() {
+        if S.add-translation(ru.text, en.text) {
+            ru.text = "";
+            en.text = "";
+            ru.focus-input();
+        }
+    }
+}
+
 component Field inherits Rectangle {
     in property <string> placeholder;
-    in property <string> button;
     callback submitted(string);
     height: 46px;
     HorizontalLayout {
         padding: 6px;
         spacing: 6px;
-        Rectangle {
-            border-radius: 17px;
-            background: Theme.bg;
-            border-width: 1px;
-            border-color: input.has-focus ? Theme.text3 : Theme.border;
-            horizontal-stretch: 1;
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                input := TextInput {
-                    color: Theme.text;
-                    font-size: 13.5px;
-                    vertical-alignment: center;
-                    single-line: true;
-                    accepted => { root.send(); }
-                }
-            }
-            if input.text == "": Text {
-                x: 14px;
-                text: root.placeholder;
-                color: Theme.text3;
-                font-size: 13.5px;
-                vertical-alignment: center;
-            }
+        input := Input {
+            placeholder: root.placeholder;
+            accepted => { root.send(); }
         }
-        Rectangle {
-            width: bt.preferred-width + 28px;
-            border-radius: 17px;
-            background: Theme.text;
-            bt := Text {
-                text: root.button;
-                color: Theme.bg;
-                font-size: 13.5px;
-                font-weight: 600;
-            }
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.send(); }
-            }
-        }
+        AddButton { clicked => { root.send(); } }
     }
     function send() {
         if input.text != "" {
@@ -552,6 +596,7 @@ component MainView inherits VerticalLayout {
     padding-bottom: 11px;
     // The layout sound alternates: English, then Russian.
     property <bool> next-ru;
+    property <string> example: S.translations.length > 0 ? S.translations[0] : "кьюб → cube";
     padding: 20px;
     spacing: 0;
     if S.banner != "": Rectangle {
@@ -662,6 +707,14 @@ component MainView inherits VerticalLayout {
         label: S.en ? "Yo restoration" : "Ёфикатор";
         Toggle {
             checked <=> S.yo;
+            toggled => { S.changed(); }
+        }
+    }
+    Row {
+        lead: true;
+        label: S.en ? "English terms: " + root.example : "Англикатор: " + root.example;
+        Toggle {
+            checked <=> S.translate;
             toggled => { S.changed(); }
         }
     }
@@ -851,6 +904,24 @@ component SettingsView inherits VerticalLayout {
                     }
                 }
                 Rectangle { height: 8px; }
+                Section { text: S.en ? "English terms" : "Англикатор"; }
+                Card {
+                    Label {
+                        height: 34px;
+                        x: 14px;
+                        text: S.en
+                            ? "Russian spellings replaced with the English term. Only the exact form of the word counts."
+                            : "Слова, которые заменяются на английские. Срабатывает только точная форма слова.";
+                        color: Theme.text3;
+                        font-size: 12px;
+                    }
+                    if S.translations.length > 0: Tags {
+                        items: S.translations;
+                        removed(i) => { S.remove-translation(i); }
+                    }
+                    PairField { }
+                }
+                Rectangle { height: 8px; }
                 Section { text: S.en ? "Exceptions" : "Исключения"; }
                 Card {
                     Row {
@@ -902,7 +973,6 @@ component SettingsView inherits VerticalLayout {
                     }
                     Field {
                         placeholder: "program.exe";
-                        button: S.en ? "Add" : "Добавить";
                         submitted(v) => { S.add-app(v); }
                     }
                     Label {
@@ -928,7 +998,6 @@ component SettingsView inherits VerticalLayout {
                     }
                     Field {
                         placeholder: S.en ? "word, or several separated by spaces" : "слово или несколько через пробел";
-                        button: S.en ? "Add" : "Добавить";
                         submitted(v) => { S.add-words(v); }
                     }
                 }
@@ -967,12 +1036,13 @@ component SettingsView inherits VerticalLayout {
 
 export component MainWindow inherits Window {
     in-out property <bool> settings-open;
+    changed settings-open => { S.settings-toggled(self.settings-open); }
     // Flipped by the app when the window is shown again: the software renderer only redraws
     // what changed, but Windows drops a hidden window's pixels, so the whole window must be dirty.
     in-out property <bool> repaint;
     title: "PeekSwitcher";
     min-width: 600px;
-    min-height: S.banner != "" ? 481px : 431px; // the warning banner adds a row
+    min-height: S.banner != "" ? 529px : 479px; // the warning banner adds a row
     preferred-width: 600px;
     preferred-height: self.min-height;
     background: Theme.bg;

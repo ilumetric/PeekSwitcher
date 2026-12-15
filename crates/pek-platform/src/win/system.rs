@@ -68,6 +68,12 @@ pub fn is_excluded(hwnd: HWND, shared: &Shared) -> bool {
     shared.settings.lock().unwrap().exception_apps.iter().any(|a| a.eq_ignore_ascii_case(&name))
 }
 
+/// The window belongs to this process.
+pub fn is_own(hwnd: HWND) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) != 0 && pid == GetCurrentProcessId() }
+}
+
 /// A game has the keyboard: the foreground window fills its whole monitor (exclusive or
 /// borderless fullscreen), or it has locked the mouse inside itself. Games lock the mouse while
 /// it steers the camera, and so does an Unreal Engine viewport in Play mode, while the rest of

@@ -21,6 +21,8 @@ impl Switcher {
 
     pub fn preview(&self, _sound: Sound) {}
 
+    pub fn mute_own_window(&self, _mute: bool) {}
+
     pub fn stop(&self) {}
 }
 

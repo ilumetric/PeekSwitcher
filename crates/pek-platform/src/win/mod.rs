@@ -50,6 +50,8 @@ pub(crate) struct Shared {
     pub paused: AtomicBool,
     /// Stay silent while a game has focus.
     pub games: AtomicBool,
+    /// Stay silent in this app's own window (its settings are open).
+    pub mute_own: AtomicBool,
     pub stop: AtomicBool,
 }
 
@@ -120,6 +122,7 @@ impl Switcher {
             announced: AtomicU8::new(encode(layouts::current())),
             paused: AtomicBool::new(!config.settings.enabled),
             games: AtomicBool::new(config.settings.pause_in_games),
+            mute_own: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
 
@@ -163,6 +166,10 @@ impl Switcher {
 
     pub fn preview(&self, sound: Sound) {
         self.shared.sound.play(sound, true);
+    }
+
+    pub fn mute_own_window(&self, mute: bool) {
+        self.shared.mute_own.store(mute, Ordering::Relaxed);
     }
 
     pub fn stop(&self) {

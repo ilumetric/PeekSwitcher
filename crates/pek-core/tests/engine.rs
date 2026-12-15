@@ -603,3 +603,48 @@ fn every_key_that_went_down_goes_up() {
     };
     assert!(!s.e.on_key(&ev).swallow, "the app must see Space released");
 }
+
+#[test]
+fn translates_terms_from_the_list() {
+    let mut s = Sim::new(Lang::Ru);
+    s.keys("сдвинь пивот, Кьюб и КЬЮБ на место ", Lang::Ru);
+    assert_eq!(s.screen, "сдвинь pivot, Cube и CUBE на место ");
+    assert_eq!(s.layout, Lang::Ru, "the layout stays Russian");
+    let mut s = Sim::with(Lang::Ru, Settings { translate: false, typo_fix: false, ..Settings::default() });
+    s.keys("пивот ", Lang::Ru);
+    assert_eq!(s.screen, "пивот ");
+}
+
+#[test]
+fn translates_terms_typed_in_the_wrong_layout() {
+    let mut s = Sim::new(Lang::En);
+    s.keys("кьюб стоит ", Lang::Ru);
+    assert_eq!(s.screen, "cube стоит ");
+    assert_eq!(s.layout, Lang::Ru);
+}
+
+#[test]
+fn translation_goes_before_exceptions() {
+    let mut s = Sim::with(Lang::Ru, Settings { exception_words: vec!["пивот".into()], ..Settings::default() });
+    s.keys("пивот ", Lang::Ru);
+    assert_eq!(s.screen, "pivot ");
+}
+
+#[test]
+fn translation_can_be_undone_once_without_learning() {
+    let mut s = Sim::new(Lang::Ru);
+    s.keys("кьюб ", Lang::Ru);
+    s.double_shift();
+    assert_eq!(s.screen, "кьюб ");
+    assert_eq!(s.layout, Lang::Ru);
+    // Erased and typed again by hand.
+    s.keys("пивот ", Lang::Ru);
+    for _ in 0.."pivot ".len() {
+        s.tap(Code::Backspace, false);
+    }
+    s.keys("пивот ", Lang::Ru);
+    assert_eq!(s.screen, "кьюб пивот ");
+    s.keys("кьюб ", Lang::Ru);
+    assert_eq!(s.screen, "кьюб пивот cube ");
+    assert!(s.learned.is_empty() && s.rejected.is_empty());
+}

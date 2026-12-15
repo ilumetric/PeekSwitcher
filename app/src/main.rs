@@ -16,7 +16,7 @@ slint::include_modules!();
 const TITLE: &str = "PeekSwitcher";
 /// Default (and smallest) window size in logical pixels, as in app.slint.
 const WIDTH: u32 = 600;
-const HEIGHT: u32 = 431;
+const HEIGHT: u32 = 479;
 
 /// State shared between the UI thread and the switcher's notification thread.
 pub struct Core {
@@ -87,6 +87,7 @@ fn show_settings(ui: &MainWindow, s: &Settings) {
     g.set_typo(s.typo_fix);
     g.set_level(s.typo_level as i32);
     g.set_yo(s.yo);
+    g.set_translate(s.translate);
     g.set_period(s.double_space_period);
     g.set_capital(s.capitalize);
     g.set_sounds(s.sounds);
@@ -102,6 +103,10 @@ fn show_settings(ui: &MainWindow, s: &Settings) {
     }
     if !shown(&g.get_words(), &s.exception_words) {
         g.set_words(strings(&s.exception_words));
+    }
+    let pairs: Vec<String> = s.translations.iter().map(|(ru, en)| format!("{ru} → {en}")).collect();
+    if !shown(&g.get_translations(), &pairs) {
+        g.set_translations(strings(&pairs));
     }
     let dark = match s.theme.as_str() {
         "dark" => true,
@@ -120,6 +125,7 @@ fn read_settings(ui: &MainWindow, s: &mut Settings) {
     s.typo_fix = g.get_typo();
     s.typo_level = g.get_level().clamp(0, 2) as u8;
     s.yo = g.get_yo();
+    s.translate = g.get_translate();
     s.double_space_period = g.get_period();
     s.capitalize = g.get_capital();
     s.sounds = g.get_sounds();
@@ -348,6 +354,29 @@ fn wire(ui: &MainWindow, core: &Arc<Core>) {
             }
         });
         refresh(&c);
+    });
+
+    let c = core.clone();
+    g.on_add_translation(move |ru, en| {
+        let mut added = false;
+        c.edit(|s| added = s.add_translation(&ru, &en));
+        refresh(&c);
+        added
+    });
+    let c = core.clone();
+    g.on_remove_translation(move |i| {
+        c.edit(|s| {
+            if (i as usize) < s.translations.len() {
+                s.translations.remove(i as usize);
+            }
+        });
+        refresh(&c);
+    });
+    let c = core.clone();
+    g.on_settings_toggled(move |open| {
+        if let Some(s) = c.switcher.get() {
+            s.mute_own_window(open);
+        }
     });
 
     let c = core.clone();

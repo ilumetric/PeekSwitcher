@@ -60,6 +60,12 @@ impl Switcher {
         self.0.preview(sound)
     }
 
+    /// Stops correcting what is typed into this app's own window: words for the lists in the
+    /// settings must arrive exactly as typed.
+    pub fn mute_own_window(&self, mute: bool) {
+        self.0.mute_own_window(mute)
+    }
+
     pub fn stop(&self) {
         self.0.stop()
     }
