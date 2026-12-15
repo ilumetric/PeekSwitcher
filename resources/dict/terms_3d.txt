@@ -1,0 +1,191 @@
+# English terms written in Russian: 3D graphics and game engines.
+# russian<TAB>english[<TAB>irregular plural]; other forms are generated.
+абилка	ability
+актор	actor
+альбедо	albedo
+анврап	unwrap
+анвраппинг	unwrapping
+ассет	asset
+аутлайнер	outliner
+аутпут	output
+бамп	bump
+батчинг	batching
+бевел	bevel
+бейк	bake
+бейкинг	baking
+билборд	billboard
+билд	build
+биллборд	billboard
+блендспейс	blendspace
+блендшейп	blendshape
+блум	bloom
+блюпринт	blueprint
+блюпринтс	blueprints	blueprints
+боун	bone
+браш	brush
+булеан	boolean
+булин	boolean
+вертекс	vertex	vertices
+виджет	widget
+воксел	voxel
+воксель	voxel
+воркфлоу	workflow
+вьювер	viewer
+вьюпорт	viewport
+вьюха	view
+геймдев	gamedev
+геймдизайн	game design
+геймдизайнер	game designer
+геймплей	gameplay
+гизмо	gizmo
+грид	grid
+декал	decal
+декаль	decal
+дженерик	generic
+дисплейсмент	displacement
+дравколл	draw call
+дроколл	draw call
+импакт	impact
+импостер	impostor
+инпут	input
+инсет	inset
+инстанс	instance
+инстансинг	instancing
+квад	quad
+кейфрейм	keyframe
+коллайдер	collider
+коллижн	collision
+композер	compositor
+композитинг	compositing
+констрейн	constraint
+констрейнт	constraint
+контроллер	controller
+концепт	concept
+крафт	craft
+кулдаун	cooldown
+куллинг	culling
+кьюб	cube
+лайтмап	lightmap
+ландскейп	landscape
+левел	level
+левелдизайн	level design
+лод	LOD
+локейшн	location
+лоуполи	lowpoly
+луп	loop
+лут	loot
+лэндскейп	landscape
+люмен	Lumen	Lumen
+металик	metallic
+металлик	metallic
+меш	mesh
+мидполи	midpoly
+мипмап	mipmap
+мирор	mirror
+миррор	mirror
+модифаер	modifier
+мокап	mockup
+морф	morph
+морфтаргет	morph target
+нанит	Nanite	Nanite
+нгон	ngon
+ниагара	Niagara	Niagara
+нода	node
+нормалмап	normal map
+ноуд	node
+оверлап	overlap
+окклюжен	occlusion
+офсет	offset
+оффсет	offset
+пайплайн	pipeline
+партикал	particle
+партикл	particle
+партиклы	particles	particles
+пивот	pivot
+пиксель	pixel
+плейсхолдер	placeholder
+полигон	polygon
+постпроцесс	post process
+постпроцессинг	post-processing
+превью	preview
+префаб	prefab
+проп	prop
+пропс	props	props
+рафнес	roughness
+рафнесс	roughness
+регдолл	ragdoll
+рейкаст	raycast
+рейтрейсинг	raytracing
+рендер	render
+рендерер	renderer
+рендеринг	rendering
+рендертаргет	render target
+ретаргет	retarget
+ретаргетинг	retargeting
+ретоп	retopo
+ретопология	retopology
+реф	ref
+референс	reference
+риг	rig
+риггер	rigger
+риггинг	rigging
+ригидбоди	rigidbody
+ротейшн	rotation
+рэгдолл	ragdoll
+сабдив	subdivision
+сабмеш	submesh
+сабсурф	subsurf
+секвенсер	sequencer
+секвенсор	sequencer
+сетап	setup
+скайбокс	skybox
+скейл	scale
+скелетал	skeletal
+скилл	skill
+скиннинг	skinning
+скульпт	sculpt
+скульптинг	sculpting
+слот	slot
+снап	snap
+снаппинг	snapping
+сокет	socket
+спавн	spawn
+спавнер	spawner
+сплайн	spline
+спрайт	sprite
+спрайтшит	spritesheet
+сублевел	sublevel
+тайл	tile
+тайлинг	tiling
+таймлайн	timeline
+тексель	texel
+террейн	terrain
+трансформ	transform
+трейс	trace
+триггер	trigger
+трим	trim
+трис	tris	tris
+фейс	face
+флипбук	flipbook
+фог	fog
+фолиаж	foliage
+фрейм	frame
+фреймрейт	framerate
+хайполи	highpoly
+хайтмап	heightmap
+хдри	HDRI
+хелсбар	health bar
+хитбокс	hitbox
+хэлсбар	health bar
+чекпоинт	checkpoint
+шейдер	shader
+эдж	edge
+эджлуп	edge loop
+экструд	extrude
+экшен	action
+экшн	action
+эмиссив	emissive
+эмитер	emitter
+эмиттер	emitter
+эмишн	emission
+юви	UV

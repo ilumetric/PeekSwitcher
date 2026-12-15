@@ -648,3 +648,30 @@ fn translation_can_be_undone_once_without_learning() {
     assert_eq!(s.screen, "кьюб пивот cube ");
     assert!(s.learned.is_empty() && s.rejected.is_empty());
 }
+
+#[test]
+fn translates_word_forms() {
+    let mut s = Sim::new(Lang::Ru);
+    s.keys("нет пивота, двигай пивоты и Кьюбы ", Lang::Ru);
+    assert_eq!(s.screen, "нет pivot, двигай pivots и Cubes ");
+}
+
+#[test]
+fn ready_made_sets_are_optional_and_yield_to_exceptions() {
+    let on = Settings { terms_3d: true, terms_dev: true, ..Settings::default() };
+    let mut s = Sim::with(Lang::Ru, on.clone());
+    s.keys("у меша плохие вертексы, сделай коммит ", Lang::Ru);
+    assert_eq!(s.screen, "у mesh плохие vertices, сделай commit ");
+    let mut s = Sim::with(Lang::Ru, Settings { typo_fix: false, auto_switch: false, ..Settings::default() });
+    s.keys("шейдер ", Lang::Ru);
+    assert_eq!(s.screen, "шейдер ");
+    let mut s = Sim::with(Lang::Ru, Settings { exception_words: vec!["нода".into()], ..on });
+    s.keys("ноды ", Lang::Ru);
+    assert_eq!(s.screen, "ноды ");
+    // Undoing a word from a set gives up all its forms.
+    s.keys("шейдеры ", Lang::Ru);
+    s.double_shift();
+    s.keys("шейдер ", Lang::Ru);
+    assert_eq!(s.screen, "ноды шейдеры шейдер ");
+    assert_eq!(s.learned, ["шейдер"]);
+}

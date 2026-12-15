@@ -37,6 +37,9 @@ pub struct Settings {
     pub translate: bool,
     /// The pairs for that: Russian word, English replacement.
     pub translations: Vec<(String, String)>,
+    /// Ready-made sets of terms for the same: 3D graphics, software development.
+    pub terms_3d: bool,
+    pub terms_dev: bool,
     /// Two quick spaces after a word put a period, like on macOS.
     pub double_space_period: bool,
     /// Start a sentence with a capital letter after . ! ?
@@ -76,6 +79,8 @@ impl Default for Settings {
             yo: true,
             translate: true,
             translations: [("кьюб", "cube"), ("пивот", "pivot")].map(|(a, b)| (a.into(), b.into())).to_vec(),
+            terms_3d: false,
+            terms_dev: false,
             double_space_period: true,
             capitalize: true,
             single_shift: false,

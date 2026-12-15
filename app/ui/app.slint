@@ -28,6 +28,8 @@ export global S {
     in-out property <int> level: 1;
     in-out property <bool> yo: true;
     in-out property <bool> translate: true;
+    in-out property <bool> terms-3d;
+    in-out property <bool> terms-dev;
     in-out property <bool> period: true;
     in-out property <bool> capital: true;
     in-out property <bool> sounds: true;
@@ -53,6 +55,7 @@ export global S {
     // Returns false when the pair makes no sense (no Russian word, no replacement...).
     callback add-translation(string, string) -> bool;
     callback remove-translation(int);
+    callback open-terms(string);
     callback settings-toggled(bool);
     callback play(string);
     callback open-sounds();
@@ -906,12 +909,38 @@ component SettingsView inherits VerticalLayout {
                 Rectangle { height: 8px; }
                 Section { text: S.en ? "English terms" : "Англикатор"; }
                 Card {
+                    Row {
+                        highlight: false;
+                        label: S.en ? "3D and engines: меш, шейдер, риг" : "Набор «3D и движки»: меш, шейдер, риг";
+                        Link {
+                            y: 10px;
+                            text: S.en ? "List" : "Список";
+                            clicked => { S.open-terms("3d"); }
+                        }
+                        Toggle {
+                            checked <=> S.terms-3d;
+                            toggled => { S.changed(); }
+                        }
+                    }
+                    Row {
+                        highlight: false;
+                        label: S.en ? "Development: коммит, деплой, баг" : "Набор «Разработка»: коммит, деплой, баг";
+                        Link {
+                            y: 10px;
+                            text: S.en ? "List" : "Список";
+                            clicked => { S.open-terms("dev"); }
+                        }
+                        Toggle {
+                            checked <=> S.terms-dev;
+                            toggled => { S.changed(); }
+                        }
+                    }
                     Label {
                         height: 34px;
                         x: 14px;
                         text: S.en
-                            ? "Russian spellings replaced with the English term. Only the exact form of the word counts."
-                            : "Слова, которые заменяются на английские. Срабатывает только точная форма слова.";
+                            ? "Your own words, in any form: пивота → pivot, пивоты → pivots."
+                            : "Свои слова, в любой форме: пивота → pivot, пивоты → pivots.";
                         color: Theme.text3;
                         font-size: 12px;
                     }

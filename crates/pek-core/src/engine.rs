@@ -8,7 +8,7 @@
 //! While a correction job runs, the user's new keystrokes are held back and replayed after it
 //! in the original order, so fast typing never interleaves with the correction.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::detect::{self, Context, Decision};
@@ -16,6 +16,7 @@ use crate::keys::Code;
 use crate::layout::{Lang, Layouts};
 use crate::model::Model;
 use crate::settings::Settings;
+use crate::terms::{self, Pair, Term, Terms};
 use crate::text::{apply_case, case_of, fold_str, is_abbreviation, is_clean_word, word_bounds, Case};
 use crate::typo;
 
@@ -119,6 +120,16 @@ pub struct Output {
     pub actions: Vec<Action>,
 }
 
+/// Which English terms replace their Russian spelling.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TermsConfig {
+    pub enabled: bool,
+    /// The user's own pairs.
+    pub own: Vec<Pair>,
+    pub set_3d: bool,
+    pub set_dev: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct EngineConfig {
     pub auto: bool,
@@ -131,8 +142,7 @@ pub struct EngineConfig {
     pub double_space_period: bool,
     pub capitalize: bool,
     pub exceptions: HashSet<String>,
-    /// Folded Russian word -> its English replacement; empty when turned off.
-    pub translations: HashMap<String, String>,
+    pub terms: TermsConfig,
 }
 
 impl EngineConfig {
@@ -148,9 +158,11 @@ impl EngineConfig {
             double_space_period: s.double_space_period,
             capitalize: s.capitalize,
             exceptions: s.exception_words.iter().map(|w| fold_str(w)).collect(),
-            translations: match s.translate {
-                true => s.translations.iter().map(|(ru, en)| (fold_str(ru), en.clone())).collect(),
-                false => HashMap::new(),
+            terms: TermsConfig {
+                enabled: s.translate,
+                own: s.translations.iter().map(|(ru, en)| Pair { ru: ru.clone(), en: en.clone(), plural: None }).collect(),
+                set_3d: s.terms_3d,
+                set_dev: s.terms_dev,
             },
         }
     }
@@ -172,12 +184,14 @@ struct Entry {
     trailing: Vec<Stroke>,
     /// What the user typed, if we changed it.
     original: Option<Vec<Stroke>>,
-    /// Folded original word, remembered as an exception if the user undoes our change.
+    /// Folded original word, if an exception would have prevented our change.
+    typed: Option<String>,
+    /// The exception to remember if the user undoes our change.
     learn: Option<String>,
     defer: bool,
     /// We do not know the keys for this text (e.g. an unmappable character).
     opaque: bool,
-    /// Replaced from the user's own list: there is nothing to learn when it is undone.
+    /// An English term put into Russian text.
     translated: bool,
 }
 
@@ -188,7 +202,7 @@ struct Rework {
     typed: String,
     /// What we made of it.
     fixed: String,
-    translated: bool,
+    learn: Option<String>,
 }
 
 impl Entry {
@@ -344,6 +358,7 @@ struct Plan {
     switched: bool,
     typo_fixed: bool,
     translated: bool,
+    typed: Option<String>,
     learn: Option<String>,
 }
 
@@ -351,6 +366,7 @@ pub struct Engine {
     model: Arc<Model>,
     layouts: Arc<Layouts>,
     cfg: EngineConfig,
+    terms: Terms,
     cur: Vec<Stroke>,
     /// The current word was converted by hand: leave it alone.
     cur_manual: bool,
@@ -380,6 +396,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(model: Arc<Model>, layouts: Arc<Layouts>, cfg: EngineConfig) -> Self {
         Engine {
+            terms: build_terms(&model, &cfg.terms),
             model,
             layouts,
             cfg,
@@ -409,6 +426,9 @@ impl Engine {
     }
 
     pub fn set_config(&mut self, cfg: EngineConfig) {
+        if cfg.terms != self.cfg.terms {
+            self.terms = build_terms(&self.model, &cfg.terms);
+        }
         self.cfg = cfg;
     }
 
@@ -707,7 +727,7 @@ impl Engine {
     }
 
     fn rework_of(&self, e: &Entry) -> Option<Rework> {
-        Some(Rework { typed: e.learn.clone()?, fixed: self.core_word(&e.strokes)?, translated: e.translated })
+        Some(Rework { typed: e.typed.clone()?, fixed: self.core_word(&e.strokes)?, learn: e.learn.clone() })
     }
 
     /// The word on screen without the punctuation around it.
@@ -772,9 +792,7 @@ impl Engine {
             if word.is_some_and(|w| w != r.fixed && fold_str(&w) == r.typed) {
                 // The user insists on what they typed: do not correct it again.
                 manual = true;
-                if !r.translated {
-                    out.actions.push(Action::Rejected(r.typed));
-                }
+                out.actions.extend(r.learn.map(Action::Rejected));
             }
         }
         let capitalize = std::mem::take(&mut self.cur_sentence);
@@ -785,7 +803,7 @@ impl Engine {
                 let shown = self.render(&strokes);
                 self.sentence = shown.as_deref().is_some_and(ends_sentence);
                 let opaque = shown.is_none();
-                self.push_entry(Entry { strokes, trailing: vec![trigger], original: None, learn: None, defer, opaque, translated: false });
+                self.push_entry(Entry { strokes, trailing: vec![trigger], original: None, typed: None, learn: None, defer, opaque, translated: false });
                 if ends_line {
                     self.run.clear();
                 }
@@ -840,6 +858,7 @@ impl Engine {
             strokes: result.unwrap_or_default(),
             trailing: vec![Stroke { lang: plan.lang, ..trigger }],
             original: Some(strokes),
+            typed: plan.typed,
             learn: plan.learn,
             defer: false,
             translated: plan.translated,
@@ -883,18 +902,20 @@ impl Engine {
         }
         let shown_chars: Vec<char> = shown.chars().collect();
         let (s0, e0) = word_bounds(&shown_chars, from);
-        let learn = (e0 > s0).then(|| fold_str(&shown_chars[s0..e0].iter().collect::<String>()));
+        let typed = (e0 > s0).then(|| fold_str(&shown_chars[s0..e0].iter().collect::<String>()));
 
         let mut lang = from;
         let mut switched = false;
         let mut defer = false;
         // The user's own terms are known to be Russian words, whatever the detector thinks:
         // "rm.," is «кьюб», although "rm" is in the English dictionary.
+        let core: String = shown_chars[s0..e0].iter().collect();
+        let given_up = from == Lang::Ru && self.is_given_up(&core);
         let listed = !manual && self.is_listed_term(strokes, &shown_chars[s0..e0]);
         if listed && from == Lang::En && self.cfg.auto {
             lang = Lang::Ru;
             switched = true;
-        } else if self.cfg.auto && !manual && !listed {
+        } else if self.cfg.auto && !manual && !listed && !given_up {
             let ctx = Context { prev: self.run.last().and_then(Entry::context), exceptions: &self.cfg.exceptions };
             match detect::decide(&self.model, &self.layouts, strokes, from, &ctx) {
                 Decision::Switch => {
@@ -911,16 +932,16 @@ impl Engine {
         let mut word: String = chars[s..e].iter().collect();
         let mut typo_fixed = false;
         let mut yo_fixed = false;
-        // The list is the user's explicit wish: it goes before exceptions and corrections.
-        let term = (lang == Lang::Ru && !manual).then(|| self.cfg.translations.get(&fold_str(&word))).flatten();
+        // Terms go before corrections.
+        let term = if lang == Lang::Ru && !manual { self.term(&word) } else { None };
         let translated = term.is_some();
         if let Some(term) = term {
             word = match case_of(&word) {
-                Case::Mixed => term.clone(),
-                case => apply_case(term, case),
+                Case::Mixed => term.en.clone(),
+                case => apply_case(&term.en, case),
             };
         }
-        let exception = translated || self.cfg.exceptions.contains(&fold_str(&word));
+        let exception = translated || self.is_given_up(&word) || self.cfg.exceptions.contains(&fold_str(&word));
         if !word.is_empty() && !exception && is_clean_word(&chars[s..e], lang) {
             let data = self.model.lang(lang);
             if self.cfg.typo && !manual {
@@ -948,21 +969,39 @@ impl Engine {
             return Err(defer);
         }
         // An exception would not stop a sentence from starting with a capital letter.
-        let learn = learn.filter(|_| switched || typo_fixed || yo_fixed || translated);
-        Ok(Plan { result, lang, switched, typo_fixed, translated, learn })
+        let typed = typed.filter(|_| switched || typo_fixed || yo_fixed || translated);
+        let learn = match term {
+            // The user's own pair is undone this once; a word from a set is given up in all forms.
+            Some(term) => (!term.own).then(|| term.base.clone()),
+            None => typed.clone(),
+        };
+        Ok(Plan { result, lang, switched, typo_fixed, translated, typed, learn })
     }
 
-    /// The keystrokes spell a Russian word from the translation list. `shown` is the word as
+    /// The English term for a Russian word. The user's own pairs go before the exceptions,
+    /// the exceptions go before the ready-made sets.
+    fn term(&self, word: &str) -> Option<&Term> {
+        let folded = fold_str(word);
+        let excluded = |w: &String| self.cfg.exceptions.contains(w);
+        self.terms.get(&folded).filter(|t| t.own || !(excluded(&folded) || excluded(&t.base)))
+    }
+
+    /// A form of a term from a ready-made set that the user keeps in Russian.
+    fn is_given_up(&self, word: &str) -> bool {
+        self.terms.get(&fold_str(word)).is_some_and(|t| !t.own && self.cfg.exceptions.contains(&t.base))
+    }
+
+    /// The keystrokes spell a Russian word that has an English term. `shown` is the word as
     /// typed: an English word of the same length is left alone.
     fn is_listed_term(&self, strokes: &[Stroke], shown: &[char]) -> bool {
-        if self.cfg.translations.is_empty() {
+        if self.terms.is_empty() {
             return false;
         }
         let Some(russian) = self.core_word(&retarget(strokes, Lang::Ru)) else { return false };
         let typed_russian = strokes[0].lang == Lang::Ru;
         let english_word =
             || shown.len() >= russian.chars().count() && self.model.en.words.word(&shown.iter().collect::<String>()).is_some();
-        self.cfg.translations.contains_key(&fold_str(&russian)) && (typed_russian || !english_word())
+        self.term(&russian).is_some() && (typed_russian || !english_word())
     }
 
     /// Double Shift: convert the word being typed, the last word, or the selection.
@@ -994,7 +1033,7 @@ impl Engine {
             let entry = self.run.pop().unwrap();
             let (target_strokes, learned) = match &entry.original {
                 // Undo our own change and remember not to repeat it.
-                Some(orig) => (orig.clone(), entry.learn.clone().filter(|_| !entry.translated)),
+                Some(orig) => (orig.clone(), entry.learn.clone()),
                 None => {
                     let target = entry.lang().unwrap().other();
                     (retarget(&entry.strokes, target), None)
@@ -1021,6 +1060,7 @@ impl Engine {
                 strokes: target_strokes,
                 trailing: entry.trailing,
                 original: None,
+                typed: None,
                 learn: None,
                 defer: false,
                 opaque: false,
@@ -1049,6 +1089,20 @@ fn ends_sentence(text: &str) -> bool {
         }
         _ => false,
     }
+}
+
+fn build_terms(model: &Model, cfg: &TermsConfig) -> Terms {
+    let mut all = Terms::new();
+    if cfg.enabled {
+        let words = &model.ru.words;
+        terms::add(&mut all, &cfg.own, true, words);
+        for (on, set) in [(cfg.set_3d, &model.terms_3d), (cfg.set_dev, &model.terms_dev)] {
+            if on {
+                terms::add(&mut all, set, false, words);
+            }
+        }
+    }
+    all
 }
 
 fn keys(strokes: &[Stroke]) -> Vec<TypeItem> {

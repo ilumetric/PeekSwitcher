@@ -88,6 +88,8 @@ fn show_settings(ui: &MainWindow, s: &Settings) {
     g.set_level(s.typo_level as i32);
     g.set_yo(s.yo);
     g.set_translate(s.translate);
+    g.set_terms_3d(s.terms_3d);
+    g.set_terms_dev(s.terms_dev);
     g.set_period(s.double_space_period);
     g.set_capital(s.capitalize);
     g.set_sounds(s.sounds);
@@ -126,6 +128,8 @@ fn read_settings(ui: &MainWindow, s: &mut Settings) {
     s.typo_level = g.get_level().clamp(0, 2) as u8;
     s.yo = g.get_yo();
     s.translate = g.get_translate();
+    s.terms_3d = g.get_terms_3d();
+    s.terms_dev = g.get_terms_dev();
     s.double_space_period = g.get_period();
     s.capitalize = g.get_capital();
     s.sounds = g.get_sounds();
@@ -371,6 +375,11 @@ fn wire(ui: &MainWindow, core: &Arc<Core>) {
             }
         });
         refresh(&c);
+    });
+    let c = core.clone();
+    g.on_open_terms(move |set| {
+        let file = if set == "3d" { "terms_3d.txt" } else { "terms_dev.txt" };
+        pek_platform::open_path(&c.paths.dict().join(file));
     });
     let c = core.clone();
     g.on_settings_toggled(move |open| {

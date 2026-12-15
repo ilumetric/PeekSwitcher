@@ -7,6 +7,7 @@ use crate::charmodel::CharModel;
 use crate::dict::WordFreq;
 use crate::keys::CHAR_KEYS;
 use crate::layout::{Lang, LayoutMap, Layouts};
+use crate::terms::{self, Pair};
 use crate::text::{fold, fold_str};
 use crate::yo::YoDict;
 
@@ -25,6 +26,9 @@ pub struct Model {
     pub en: LangData,
     pub ru: LangData,
     pub yo: YoDict,
+    /// Ready-made sets of English terms: 3D graphics and software development.
+    pub terms_3d: Vec<Pair>,
+    pub terms_dev: Vec<Pair>,
 }
 
 /// Raw texts of the dictionary files.
@@ -35,6 +39,8 @@ pub struct Sources {
     pub yo: String,
     pub typos_en: String,
     pub typos_ru: String,
+    pub terms_3d: String,
+    pub terms_dev: String,
 }
 
 impl Sources {
@@ -47,6 +53,8 @@ impl Sources {
             yo: optional("yo.txt"),
             typos_en: optional("typos_en.txt"),
             typos_ru: optional("typos_ru.txt"),
+            terms_3d: optional("terms_3d.txt"),
+            terms_dev: optional("terms_dev.txt"),
         })
     }
 }
@@ -57,6 +65,8 @@ impl Model {
             en: LangData::build(Lang::En, &src.en, &src.typos_en, &layouts.en),
             ru: LangData::build(Lang::Ru, &src.ru, &src.typos_ru, &layouts.ru),
             yo: YoDict::parse(&src.yo),
+            terms_3d: terms::parse(&src.terms_3d),
+            terms_dev: terms::parse(&src.terms_dev),
         }
     }
 

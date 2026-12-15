@@ -1,0 +1,231 @@
+# English terms written in Russian: software development.
+# russian<TAB>english[<TAB>irregular plural]; other forms are generated.
+аддон	addon
+аккаунт	account
+алерт	alert
+апгрейд	upgrade
+апдейт	update
+апи	API
+апрув	approve
+апрувер	approver
+аптайм	uptime
+аррей	array
+асинк	async
+аутпут	output
+баг	bug
+багрепорт	bug report
+багфикс	bugfix
+баттон	button
+бекап	backup
+бекенд	backend
+беклог	backlog
+бенчмарк	benchmark
+билд	build
+бойлерплейт	boilerplate
+бранч	branch
+брейкпоинт	breakpoint
+булеан	boolean
+булин	boolean
+бэкап	backup
+бэкенд	backend
+бэклог	backlog
+вебсокет	websocket
+вебхук	webhook
+виджет	widget
+воркер	worker
+геттер	getter
+гит	git	git
+гитлаб	GitLab	GitLab
+гитхаб	GitHub	GitHub
+грид	grid
+дамп	dump
+датабаза	database
+датасет	dataset
+датафрейм	dataframe
+даунгрейд	downgrade
+даунтайм	downtime
+дашборд	dashboard
+дебаг	debug
+дебаггер	debugger
+дебаггинг	debugging
+дебаунс	debounce
+дедлайн	deadline
+дедлок	deadlock
+дейлик	daily
+декодер	decoder
+деплой	deploy
+дефолт	default
+джаваскрипт	JavaScript	JavaScript
+дженерик	generic
+джоба	job
+докер	Docker	Docker
+докерфайл	Dockerfile
+дропдаун	dropdown
+енам	enum
+инпут	input
+инсталлер	installer
+инстанс	instance
+инт	int
+инференс	inference
+ишью	issue
+квери	query
+кеш	cache
+кодревью	code review
+кодстайл	code style
+колбек	callback
+колбэк	callback
+коллбек	callback
+коллбэк	callback
+комит	commit
+коммит	commit
+компайлер	compiler
+конфиг	config
+краш	crash
+креш	crash
+кубернетес	Kubernetes	Kubernetes
+кука	cookie
+куки	cookies	cookies
+кэш	cache
+легаси	legacy
+лейаут	layout
+лендинг	landing page
+либа	lib
+линтер	linter
+лоадер	loader
+лог	log
+логаут	logout
+логгер	logger
+логин	login
+локалхост	localhost
+луп	loop
+лэйаут	layout
+мемлик	memory leak
+мемори	memory
+мердж	merge
+мерджреквест	merge request
+мерж	merge
+мидлвар	middleware	middleware
+мидлварь	middleware	middleware
+митап	meetup
+модалка	modal
+мок	mock
+мьютекс	mutex
+нейминг	naming
+неймспейс	namespace
+пайплайн	pipeline
+парсер	parser
+парсинг	parsing
+патч	patch
+пейлоад	payload
+пермишен	permission
+перформанс	performance
+плагин	plugin
+плейсхолдер	placeholder
+попап	popup
+прод	prod
+продакшен	production
+продакшн	production
+прокси	proxy
+промис	promise
+промпт	prompt
+промт	prompt
+пропс	props	props
+пулл	pull
+пуллреквест	pull request
+пулреквест	pull request
+пуш	push
+пэйлоад	payload
+раннер	runner
+рантайм	runtime
+реакт	React	React
+ребейз	rebase
+ревью	review
+ревьюер	reviewer
+рейт	rate
+рейтлимит	rate limit
+реквест	request
+релиз	release
+рендеринг	rendering
+репа	repo
+репо	repo
+респонс	response
+рефакторинг	refactoring
+ролбек	rollback
+роллбек	rollback
+роут	route
+роутер	router
+роутинг	routing
+свайп	swipe
+сетап	setup
+сеттер	setter
+скрапинг	scraping
+скрипт	script
+скролл	scroll
+сниппет	snippet
+сокет	socket
+спиннер	spinner
+спринт	sprint
+стаб	stub
+стейдж	stage
+стейджинг	staging
+стейт	state
+стейтменеджер	state manager
+стек	stack
+стектрейс	stack trace
+стеш	stash
+стракт	struct
+стринг	string
+тайпскрипт	TypeScript	TypeScript
+таск	task
+таска	task
+тег	tag
+темплейт	template
+тикет	ticket
+токен	token
+тред	thread
+трейсинг	tracing
+тротлинг	throttling
+тултип	tooltip
+тэг	tag
+файнтюн	finetune
+файнтюнинг	fine-tuning
+фикс	fix
+фикстура	fixture
+фича	feature
+флексбокс	flexbox
+фолбек	fallback
+фолдер	folder
+фоллбек	fallback
+форк	fork
+фреймворк	framework
+фронтенд	frontend
+фуллстек	fullstack
+фулстек	fullstack
+хардкод	hardcode
+хедер	header
+хип	heap
+ховер	hover
+хост	host
+хостинг	hosting
+хотфикс	hotfix
+хук	hook
+хэдер	header
+чекаут	checkout
+чекбокс	checkbox
+чекпоинт	checkpoint
+шелл	shell
+эвейт	await
+эксепшен	exception
+эксепшн	exception
+экстеншен	extension
+эмбеддинг	embedding
+энам	enum
+энв	env
+энвайронмент	environment
+эндпоинт	endpoint
+эндпойнт	endpoint
+энкодер	encoder
+эпиай	API
+юзер	user
+юзкейс	use case
+юнит-тест	unit test
