@@ -46,7 +46,7 @@ export global S {
     callback changed();
     callback add-app(string);
     callback remove-app(int);
-    callback add-word(string);
+    callback add-words(string);
     callback remove-word(int);
     callback play(string);
     callback open-sounds();
@@ -231,37 +231,76 @@ component Kbd inherits Rectangle {
     }
 }
 
+// A suggestion to add something to a list.
 component Chip inherits Rectangle {
     in property <string> text;
-    in property <bool> removable: true;
     callback clicked();
     height: 28px;
-    width: row.preferred-width;
+    width: label.preferred-width + 22px;
     border-radius: 14px;
-    background: removable ? Theme.raised : (ta.has-hover ? Theme.hover : transparent);
-    border-width: removable ? 0 : 1px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    border-width: 1px;
     border-color: Theme.border;
+    label := Text {
+        text: "+ " + root.text;
+        color: ta.has-hover ? Theme.text : Theme.text3;
+        font-size: 13px;
+    }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    row := HorizontalLayout {
-        padding-left: 11px;
-        padding-right: root.removable ? 5px : 11px;
-        spacing: 2px;
-        Text {
-            text: root.removable ? root.text : "+ " + root.text;
-            color: root.removable ? Theme.text : Theme.text3;
-            font-size: 13px;
-            vertical-alignment: center;
-        }
-        if root.removable: Icon {
-            y: (parent.height - 14px) / 2;
-            width: 14px;
-            height: 14px;
+}
+
+// An item of a list; only the cross removes it, so a stray click does no harm.
+component Tag inherits Rectangle {
+    in property <string> text;
+    callback removed();
+    height: 28px;
+    width: min(label.preferred-width + 37px, 260px);
+    border-radius: 14px;
+    background: Theme.raised;
+    label := Text {
+        x: 11px;
+        width: parent.width - 37px;
+        text: root.text;
+        color: Theme.text;
+        font-size: 13px;
+        overflow: elide;
+    }
+    Rectangle {
+        x: parent.width - 25px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: ta.has-hover ? Theme.hover : transparent;
+        Icon {
+            width: 12px;
+            height: 12px;
             commands: "M18 6 6 18 M6 6l12 12";
-            stroke: ta.has-hover ? Theme.text : Theme.text2;
+            stroke: ta.has-hover ? Theme.text : Theme.text3;
+            stroke-width: 1.4px;
         }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.removed(); }
+        }
+    }
+}
+
+// Tags flowing in as many rows as they need.
+component Tags inherits FlexboxLayout {
+    in property <[string]> items;
+    callback removed(int);
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-top: 2px;
+    padding-bottom: 6px;
+    spacing: 6px;
+    alignment: start;
+    for item[i] in root.items: Tag {
+        text: item;
+        removed => { root.removed(i); }
     }
 }
 
@@ -535,6 +574,7 @@ component MainView inherits VerticalLayout {
             }
         }
     }
+    if S.banner != "": Rectangle { height: 10px; }
     Rectangle {
         height: 56px;
         border-radius: 28px;
@@ -844,25 +884,18 @@ component SettingsView inherits VerticalLayout {
                         color: Theme.text2;
                         font-size: 13px;
                     }
-                    for app[i] in S.apps: Row {
-                        height: 34px;
-                        label: app;
-                        IconButton {
-                            y: 3px;
-                            size: 28px;
-                            icon: "M18 6 6 18 M6 6l12 12";
-                            clicked => { S.remove-app(i); }
-                        }
+                    if S.apps.length > 0: Tags {
+                        items: S.apps;
+                        removed(i) => { S.remove-app(i); }
                     }
-                    if S.running.length > 0: HorizontalLayout {
-                        height: 36px;
+                    if S.running.length > 0: FlexboxLayout {
                         padding-left: 12px;
                         padding-right: 12px;
+                        padding-top: 2px;
+                        padding-bottom: 2px;
                         spacing: 6px;
                         alignment: start;
                         for app in S.running: Chip {
-                            y: 4px;
-                            removable: false;
                             text: app;
                             clicked => { S.add-app(app); }
                         }
@@ -875,24 +908,28 @@ component SettingsView inherits VerticalLayout {
                     Label {
                         height: 30px;
                         x: 14px;
-                        text: S.en ? "Words" : "Слова";
+                        text: (S.en ? "Words" : "Слова") + (S.words.length > 0 ? " · " + S.words.length : "");
                         color: Theme.text2;
                         font-size: 13px;
                     }
-                    for word[i] in S.words: Row {
-                        height: 34px;
-                        label: word;
-                        IconButton {
-                            y: 3px;
-                            size: 28px;
-                            icon: "M18 6 6 18 M6 6l12 12";
-                            clicked => { S.remove-word(i); }
-                        }
+                    Label {
+                        height: 22px;
+                        x: 14px;
+                        vertical-alignment: top;
+                        text: S.en
+                            ? "Change a correction back by hand three times, and the word is added by itself."
+                            : "Трижды верните исправленное слово вручную — оно добавится само.";
+                        color: Theme.text3;
+                        font-size: 12px;
+                    }
+                    if S.words.length > 0: Tags {
+                        items: S.words;
+                        removed(i) => { S.remove-word(i); }
                     }
                     Field {
-                        placeholder: S.en ? "word" : "слово";
+                        placeholder: S.en ? "word, or several separated by spaces" : "слово или несколько через пробел";
                         button: S.en ? "Add" : "Добавить";
-                        submitted(v) => { S.add-word(v); }
+                        submitted(v) => { S.add-words(v); }
                     }
                 }
                 HorizontalLayout {
@@ -934,8 +971,10 @@ export component MainWindow inherits Window {
     // what changed, but Windows drops a hidden window's pixels, so the whole window must be dirty.
     in-out property <bool> repaint;
     title: "PeekSwitcher";
-    width: 600px;
-    height: S.banner != "" ? 471px : 431px; // the warning banner adds a row
+    min-width: 600px;
+    min-height: S.banner != "" ? 481px : 431px; // the warning banner adds a row
+    preferred-width: 600px;
+    preferred-height: self.min-height;
     background: Theme.bg;
     default-font-family: "Segoe UI";
     if !root.settings-open: MainView {

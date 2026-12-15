@@ -53,11 +53,16 @@ impl Paths {
     }
 
     pub fn load_settings(&self) -> Settings {
-        fs::read_to_string(self.settings_file())
-            .ok()
-            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-            .unwrap_or_default()
-            .normalized()
+        let file = self.settings_file();
+        let Ok(json) = fs::read_to_string(&file) else { return Settings::default() };
+        match serde_json::from_str::<Settings>(&json) {
+            Ok(settings) => settings.normalized(),
+            Err(_) => {
+                // Keep the damaged file: the exceptions in it can still be recovered by hand.
+                let _ = fs::rename(&file, file.with_extension("broken.json"));
+                Settings::default()
+            }
+        }
     }
 
     pub fn save_settings(&self, settings: &Settings) {

@@ -1,7 +1,7 @@
 //! Word frequency dictionary. Words are stored only as 64-bit hashes of their folded
 //! form (sorted, binary-searched), which keeps ~50k words in well under a megabyte.
 
-use crate::text::hash_folded;
+use crate::text::{hash_folded, hash_folded_chars};
 
 #[derive(Clone, Debug, Default)]
 pub struct WordFreq {
@@ -48,7 +48,16 @@ impl WordFreq {
 
     /// Zipf value of an exact word (case and ё are ignored).
     pub fn get(&self, word: &str) -> Option<f32> {
-        self.keys.binary_search(&hash_folded(word)).ok().map(|i| self.zipf[i])
+        self.find(hash_folded(word))
+    }
+
+    /// Same as [`get`](Self::get) for a word given as characters.
+    pub fn get_chars(&self, word: &[char]) -> Option<f32> {
+        self.find(hash_folded_chars(word.iter().copied()))
+    }
+
+    fn find(&self, hash: u64) -> Option<f32> {
+        self.keys.binary_search(&hash).ok().map(|i| self.zipf[i])
     }
 
     pub fn insert(&mut self, word: &str, zipf: f32) {

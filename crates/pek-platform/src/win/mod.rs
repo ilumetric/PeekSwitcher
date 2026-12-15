@@ -29,7 +29,8 @@ use hook::Cmd;
 use sound::SoundBank;
 
 pub use system::{
-    autostart_enabled, bring_to_front, open_path, prefers_dark, running_apps, set_autostart, release_raw_input, set_window_icons, single_instance, work_area,
+    autostart_enabled, bring_to_front, open_path, prefers_dark, release_raw_input, running_apps, set_autostart,
+    set_window_icons, single_instance, work_area,
 };
 
 pub(crate) struct Shared {
@@ -187,7 +188,7 @@ fn watch_layouts(shared: Arc<Shared>) {
             shared.announce(lang);
         }
         tick += 1;
-        if tick % 30 == 0 {
+        if tick.is_multiple_of(30) {
             let now = layouts::installed();
             if now != known {
                 let picked = layouts::pick(&now);

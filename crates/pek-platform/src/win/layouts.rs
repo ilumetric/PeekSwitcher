@@ -1,12 +1,12 @@
 //! Installed keyboard layouts: which HKL is English / Russian, and their character tables
 //! read from the OS (so non-standard variants of the layouts are handled correctly).
 
+use std::sync::Mutex;
+
 use pek_core::keys::CHAR_KEYS;
 use pek_core::{Lang, LayoutMap, Layouts};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
-use std::sync::Mutex;
-
 use windows_sys::Win32::Foundation::{LPARAM, TRUE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow,
@@ -122,15 +122,25 @@ pub fn focus() -> (HWND, HWND, u32) {
 
 /// The Chromium render widget inside `top`, cached per top-level window.
 fn web_input(top: HWND) -> Option<(HWND, u32)> {
-    static CACHE: Mutex<(usize, usize, u32)> = Mutex::new((0, 0, 0));
+    struct Cache {
+        top: usize,
+        child: usize,
+        tid: u32,
+        checked: u64,
+    }
+    /// How long "there is no web content" is believed: the widget may appear after the window.
+    const ABSENT_MS: u64 = 2000;
+    static CACHE: Mutex<Cache> = Mutex::new(Cache { top: 0, child: 0, tid: 0, checked: 0 });
+    let now = super::hook::now_ms();
     let mut cache = CACHE.lock().unwrap();
-    if cache.0 == top as usize {
-        let (child, tid) = (cache.1 as HWND, cache.2);
+    if cache.top == top as usize {
+        let child = cache.child as HWND;
         if child.is_null() {
-            return None;
-        }
-        if unsafe { IsWindow(child) } != 0 {
-            return Some((child, tid));
+            if now.saturating_sub(cache.checked) < ABSENT_MS {
+                return None;
+            }
+        } else if unsafe { IsWindow(child) != 0 && IsWindowVisible(child) != 0 } {
+            return Some((child, cache.tid));
         }
     }
     unsafe extern "system" fn find(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
@@ -145,7 +155,7 @@ fn web_input(top: HWND) -> Option<(HWND, u32)> {
     let mut found: HWND = std::ptr::null_mut();
     unsafe { EnumChildWindows(top, Some(find), &mut found as *mut HWND as LPARAM) };
     let tid = if found.is_null() { 0 } else { unsafe { GetWindowThreadProcessId(found, std::ptr::null_mut()) } };
-    *cache = (top as usize, found as usize, tid);
+    *cache = Cache { top: top as usize, child: found as usize, tid, checked: now };
     (!found.is_null() && tid != 0).then_some((found, tid))
 }
 

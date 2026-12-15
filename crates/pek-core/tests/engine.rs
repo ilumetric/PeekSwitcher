@@ -31,6 +31,7 @@ struct Sim {
     next_raw: u64,
     sounds: Vec<Sound>,
     learned: Vec<String>,
+    rejected: Vec<String>,
     auto: Option<bool>,
     selection_jobs: usize,
     /// Execute jobs right away (a fast machine) or leave them queued (the user types faster).
@@ -60,6 +61,7 @@ impl Sim {
             next_raw: 1,
             sounds: vec![],
             learned: vec![],
+            rejected: vec![],
             auto: None,
             selection_jobs: 0,
             eager: true,
@@ -168,6 +170,7 @@ impl Sim {
                 }
                 Action::Sound(s) => self.sounds.push(s),
                 Action::Learned(w) => self.learned.push(w),
+                Action::Rejected(w) => self.rejected.push(w),
                 Action::AutoChanged(v) => self.auto = Some(v),
                 Action::Timer(_) => {}
             }
@@ -488,4 +491,115 @@ fn backspace_keeps_the_sentence_start() {
     s.tap(Code::Backspace, false);
     s.keys("как ", Lang::Ru);
     assert_eq!(s.screen, "привет. Как ");
+}
+
+/// Ctrl+Backspace in an application that erases the word with the space after it.
+fn delete_word(s: &mut Sim) {
+    s.press(Code::ControlLeft, true);
+    let before = s.screen.clone();
+    s.tap(Code::Backspace, false);
+    s.press(Code::ControlLeft, false);
+    s.screen = before.trim_end().rsplit_once(' ').map_or(String::new(), |(rest, _)| format!("{rest} "));
+}
+
+#[test]
+fn retyping_a_corrected_word_is_respected_and_counted() {
+    let mut s = Sim::new(Lang::Ru);
+    s.keys("проблмеа ", Lang::Ru);
+    assert_eq!(s.screen, "проблема ");
+    for _ in 0.."проблема ".chars().count() {
+        s.tap(Code::Backspace, false);
+    }
+    s.keys("проблмеа ", Lang::Ru);
+    assert_eq!(s.screen, "проблмеа ");
+    assert_eq!(s.rejected, ["проблмеа"]);
+    // Edited only in part.
+    s.keys("проблмеа ", Lang::Ru);
+    assert_eq!(s.screen, "проблмеа проблема ");
+    for _ in 0.."ема ".chars().count() {
+        s.tap(Code::Backspace, false);
+    }
+    s.keys("меа ", Lang::Ru);
+    assert_eq!(s.screen, "проблмеа проблмеа ");
+    assert_eq!(s.rejected.len(), 2);
+}
+
+#[test]
+fn retyping_after_deleting_the_word_and_switching_the_layout_back() {
+    let mut s = Sim::new(Lang::En);
+    s.keys("ghbdtn ", Lang::En);
+    assert_eq!(s.screen, "привет ");
+    delete_word(&mut s);
+    // Win+Space.
+    s.press(Code::MetaLeft, true);
+    s.press(Code::Space, true);
+    s.press(Code::Space, false);
+    s.press(Code::MetaLeft, false);
+    s.screen.clear();
+    s.layout = Lang::En;
+    s.keys("ghbdtn ", Lang::En);
+    assert_eq!(s.screen, "ghbdtn ");
+    assert_eq!(s.rejected, ["ghbdtn"]);
+}
+
+#[test]
+fn another_word_in_place_of_a_corrected_one_is_not_a_rejection() {
+    let mut s = Sim::new(Lang::Ru);
+    s.keys("проблмеа ", Lang::Ru);
+    delete_word(&mut s);
+    s.keys("спасибл ", Lang::Ru);
+    assert_eq!(s.screen, "спасибо ", "a new word is still corrected");
+    // Only the space is retyped; ё and е are the same word for the dictionaries.
+    s.keys("еще ", Lang::Ru);
+    s.tap(Code::Backspace, false);
+    s.keys(" ", Lang::Ru);
+    assert_eq!(s.screen, "спасибо ещё ");
+    assert!(s.rejected.is_empty());
+}
+
+#[test]
+fn undoing_a_capital_letter_teaches_nothing() {
+    let mut s = Sim::new(Lang::En);
+    s.keys("привет. хорошо ", Lang::Ru);
+    assert_eq!(s.screen, "привет. Хорошо ");
+    let mut s = Sim::with(Lang::En, Settings { auto_switch: false, ..Settings::default() });
+    s.keys("hello. (world ", Lang::En);
+    assert_eq!(s.screen, "hello. (World ");
+    s.double_shift();
+    assert_eq!(s.screen, "hello. (world ");
+    assert!(s.learned.is_empty());
+}
+
+#[test]
+fn holding_space_is_not_a_double_space() {
+    let mut s = Sim::new(Lang::Ru);
+    s.keys("привет", Lang::Ru);
+    for _ in 0..4 {
+        s.press(Code::Space, true);
+    }
+    s.press(Code::Space, false);
+    assert_eq!(s.screen, "привет    ");
+}
+
+#[test]
+fn every_key_that_went_down_goes_up() {
+    let mut s = Sim::new(Lang::En);
+    s.keys("ghbdtn", Lang::En);
+    // The first Space is swallowed by the correction, its auto-repeat reaches the app.
+    s.press(Code::Space, true);
+    s.press(Code::Space, true);
+    let id = s.next_raw;
+    s.next_raw += 1;
+    let ev = KeyEvent {
+        code: Code::Space,
+        down: false,
+        origin: Origin::Real,
+        time: s.t + 25,
+        layout: Some(s.layout),
+        caps: false,
+        window: 1,
+        excluded: false,
+        raw: RawKey(id),
+    };
+    assert!(!s.e.on_key(&ev).swallow, "the app must see Space released");
 }

@@ -161,13 +161,13 @@ fn run_key(access: REG_SAM_FLAGS) -> Option<HKEY> {
 }
 
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let key = run_key(KEY_SET_VALUE).ok_or("cannot open the Run registry key")?;
     let name = wide(RUN_VALUE);
     let legacy = wide(LEGACY_RUN_VALUE);
     unsafe { RegDeleteValueW(key, legacy.as_ptr()) };
     let status = unsafe {
         if enabled {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let command = wide(&format!("\"{}\" --autostart", exe.display()));
             RegSetValueExW(key, name.as_ptr(), 0, REG_SZ, command.as_ptr() as *const u8, (command.len() * 2) as u32)
         } else {
@@ -247,7 +247,6 @@ pub fn single_instance(name: &str, on_activate: Box<dyn Fn() + Send>) -> bool {
     true
 }
 
-/// Brings a top-level window of this app to the front.
 /// Drops the process's raw input registration for keyboards and mice. winit registers them
 /// for device events, and Windows then stops calling our low-level keyboard hook for keys
 /// typed into our own window; without the registration the hook sees them again.
@@ -287,15 +286,14 @@ pub fn set_window_icons(hwnd: isize) {
 }
 
 pub fn work_area() -> Option<(i32, i32, i32, i32, f32)> {
-    use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut r as *mut RECT).cast(), 0) };
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
     (ok != 0).then(|| (r.left, r.top, r.right - r.left, r.bottom - r.top, scale.max(1.0)))
 }
 
+/// Brings a top-level window of this app to the front.
 pub fn bring_to_front(title: &str) {
     let title = wide(title);
     unsafe {

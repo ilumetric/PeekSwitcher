@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use pek_core::{Lang, Layouts, Model, Settings, Sound};
 use pek_platform::{Config, Event, EventSink, Switcher};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model as _, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
 
 const TITLE: &str = "PeekSwitcher";
-/// Window size in logical pixels, as in app.slint.
-const WIDTH: f32 = 600.0;
-const HEIGHT: f32 = 431.0;
+/// Default (and smallest) window size in logical pixels, as in app.slint.
+const WIDTH: u32 = 600;
+const HEIGHT: u32 = 431;
 
 /// State shared between the UI thread and the switcher's notification thread.
 pub struct Core {
@@ -36,23 +36,24 @@ impl Core {
         self.settings.lock().unwrap().clone()
     }
 
-    /// Stores, persists and applies new settings.
-    fn update(&self, settings: Settings) {
+    /// Changes, persists and applies the settings. The lock is held throughout: edits come
+    /// from the UI and from the keyboard, and neither may overwrite the other.
+    fn edit(&self, f: impl FnOnce(&mut Settings)) {
+        let mut current = self.settings.lock().unwrap();
+        let mut settings = current.clone();
+        f(&mut settings);
         let settings = settings.normalized();
-        let prev = std::mem::replace(&mut *self.settings.lock().unwrap(), settings.clone());
-        if prev.autostart != settings.autostart {
+        if settings == *current {
+            return;
+        }
+        if settings.autostart != current.autostart {
             let _ = pek_platform::set_autostart(settings.autostart);
         }
         self.paths.save_settings(&settings);
         if let Some(s) = self.switcher.get() {
             s.apply_settings(&settings);
         }
-    }
-
-    fn edit(&self, f: impl FnOnce(&mut Settings)) {
-        let mut s = self.settings();
-        f(&mut s);
-        self.update(s);
+        *current = settings;
     }
 }
 
@@ -62,6 +63,11 @@ thread_local! {
 
 fn strings(list: &[String]) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(list.iter().map(SharedString::from).collect::<Vec<_>>()))
+}
+
+/// Whether the UI already shows this list: replacing a model rebuilds all its elements.
+fn shown(model: &ModelRc<SharedString>, list: &[String]) -> bool {
+    model.row_count() == list.len() && model.iter().zip(list).all(|(a, b)| a.as_str() == b)
 }
 
 pub fn layout_code(layout: Option<Lang>) -> &'static str {
@@ -91,8 +97,12 @@ fn show_settings(ui: &MainWindow, s: &Settings) {
     g.set_autostart(s.autostart);
     g.set_enabled(s.enabled);
     g.set_games(s.pause_in_games);
-    g.set_apps(strings(&s.exception_apps));
-    g.set_words(strings(&s.exception_words));
+    if !shown(&g.get_apps(), &s.exception_apps) {
+        g.set_apps(strings(&s.exception_apps));
+    }
+    if !shown(&g.get_words(), &s.exception_words) {
+        g.set_words(strings(&s.exception_words));
+    }
     let dark = match s.theme.as_str() {
         "dark" => true,
         "light" => false,
@@ -102,7 +112,7 @@ fn show_settings(ui: &MainWindow, s: &Settings) {
 }
 
 /// Reads the toggles back from the UI.
-fn read_settings(ui: &MainWindow, mut s: Settings) -> Settings {
+fn read_settings(ui: &MainWindow, s: &mut Settings) {
     let g = ui.global::<S>();
     s.ui_lang = if g.get_en() { "en" } else { "ru" }.into();
     s.theme = g.get_theme().to_string();
@@ -120,7 +130,6 @@ fn read_settings(ui: &MainWindow, mut s: Settings) -> Settings {
     s.autostart = g.get_autostart();
     s.enabled = g.get_enabled();
     s.pause_in_games = g.get_games();
-    s
 }
 
 fn show_status(ui: &MainWindow, core: &Core) {
@@ -161,7 +170,7 @@ fn refresh(core: &Core) {
 fn refresh_running(core: &Core) {
     let excluded = core.settings().exception_apps;
     let apps: Vec<String> =
-        pek_platform::running_apps().into_iter().filter(|a| !excluded.contains(a)).take(4).collect();
+        pek_platform::running_apps().into_iter().filter(|a| !excluded.contains(a)).take(8).collect();
     UI.with(|ui| {
         if let Some(ui) = ui.get() {
             ui.global::<S>().set_running(strings(&apps));
@@ -190,23 +199,49 @@ fn apply_icons(attempt: u32) {
     }
 }
 
-pub fn show_window() {
-    thread_local! {
-        static CENTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+thread_local! {
+    /// The size the window opens with; taken when it is shown for the first time.
+    static INITIAL_SIZE: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Gives the window its saved size and puts it in the middle of the screen.
+fn place_window(ui: &MainWindow, (width, height): (u32, u32)) {
+    let (mut width, mut height) = (width.max(WIDTH) as f32, height.max(HEIGHT) as f32);
+    if let Some((x, y, w, h, scale)) = pek_platform::work_area() {
+        // The frame and the title bar around the client area.
+        let (frame_w, frame_h) = (16.0, 39.0);
+        // The screen may have become smaller since the size was saved.
+        width = width.min(w as f32 / scale - frame_w).max(WIDTH as f32);
+        height = height.min(h as f32 / scale - frame_h).max(HEIGHT as f32);
+        let (outer_w, outer_h) = ((width + frame_w) * scale, (height + frame_h) * scale);
+        ui.window().set_position(slint::PhysicalPosition::new(
+            x + ((w as f32 - outer_w) / 2.0) as i32,
+            y + ((h as f32 - outer_h) / 2.0).max(0.0) as i32,
+        ));
     }
+    ui.window().set_size(slint::LogicalSize::new(width, height));
+}
+
+/// Saves the window size, unless the window is hidden, maximized or minimized.
+fn remember_size(core: &Core) {
+    UI.with(|ui| {
+        let Some(window) = ui.get().map(|ui| ui.window()) else { return };
+        if !window.is_visible() || window.is_maximized() || window.is_minimized() {
+            return;
+        }
+        let size = window.size().to_logical(window.scale_factor());
+        core.edit(|s| {
+            s.window_width = size.width.round() as u32;
+            s.window_height = size.height.round() as u32;
+        });
+    });
+}
+
+pub fn show_window() {
     UI.with(|ui| {
         if let Some(ui) = ui.get() {
-            // The first time the window appears, put it in the middle of the screen.
-            if !CENTERED.replace(true) {
-                if let Some((x, y, w, h, scale)) = pek_platform::work_area() {
-                    // Outer size: the client area plus the frame and title bar.
-                    let (ow, oh) = ((WIDTH + 16.0) * scale, (HEIGHT + 39.0) * scale);
-                    let pos = slint::PhysicalPosition::new(
-                        x + ((w as f32 - ow) / 2.0) as i32,
-                        y + ((h as f32 - oh) / 2.0) as i32,
-                    );
-                    ui.window().set_position(pos);
-                }
+            if let Some(size) = INITIAL_SIZE.take() {
+                place_window(ui, size);
             }
             let _ = ui.show();
             ui.set_repaint(!ui.get_repaint());
@@ -227,6 +262,7 @@ pub fn toggle_auto(core: &Core) {
 }
 
 pub fn quit(core: &Core) {
+    remember_size(core);
     if let Some(s) = core.switcher.get() {
         s.stop();
     }
@@ -237,10 +273,9 @@ fn on_event(core: &Arc<Core>, event: Event) {
     match event {
         Event::LayoutChanged(layout) => *core.layout.lock().unwrap() = layout,
         Event::AutoChanged(on) => core.edit(|s| s.auto_switch = on),
-        Event::Learned(word) => core.edit(|s| {
-            if !s.exception_words.iter().any(|w| w.eq_ignore_ascii_case(&word)) {
-                s.exception_words.push(word);
-            }
+        Event::Learned(word) => core.edit(|s| s.add_exception_word(&word)),
+        Event::Rejected(word) => core.edit(|s| {
+            s.reject_correction(&word);
         }),
     }
     let core = core.clone();
@@ -273,7 +308,7 @@ fn wire(ui: &MainWindow, core: &Arc<Core>) {
     let (c, w) = (core.clone(), ui.as_weak());
     g.on_changed(move || {
         if let Some(ui) = w.upgrade() {
-            c.update(read_settings(&ui, c.settings()));
+            c.edit(|s| read_settings(&ui, s));
             refresh(&c);
         }
     });
@@ -300,13 +335,9 @@ fn wire(ui: &MainWindow, core: &Arc<Core>) {
         refresh_running(&c);
     });
     let c = core.clone();
-    g.on_add_word(move |word| {
-        let word = word.trim().to_string();
-        c.edit(|s| {
-            if !word.is_empty() && !s.exception_words.contains(&word) {
-                s.exception_words.push(word);
-            }
-        });
+    g.on_add_words(move |words| {
+        // A pasted list: "foo, bar baz". Commas inside are kept: "k.,jq" is «любой».
+        c.edit(|s| words.split_whitespace().for_each(|w| s.add_exception_word(w.trim_matches([',', ';']))));
         refresh(&c);
     });
     let c = core.clone();
@@ -375,6 +406,13 @@ fn main() {
     show_settings(&ui, &core.settings());
     show_status(&ui, &core);
     wire(&ui, &core);
+    let c = core.clone();
+    ui.window().on_close_requested(move || {
+        remember_size(&c);
+        CloseRequestResponse::HideWindow
+    });
+    let s = core.settings();
+    INITIAL_SIZE.set(Some((s.window_width, s.window_height)));
     UI.with(|cell| {
         let _ = cell.set(ui);
     });

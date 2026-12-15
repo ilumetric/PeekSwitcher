@@ -16,6 +16,9 @@ pub const LEVEL_MAX: u8 = 2;
 
 /// A trigram this unlikely (log-probability) marks a word as a probable typo.
 pub const IMPLAUSIBLE_TRIGRAM: f32 = -8.5;
+/// Two edits are tried only up to this total cost and for words no longer than this.
+const TWO_EDITS_COST: f32 = 1.4;
+const MAX_TWO_EDITS_LEN: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fix {
@@ -95,27 +98,23 @@ fn suggest(d: &LangData, word: &str, level: u8) -> Option<String> {
     let loose = level >= LEVEL_MAX;
     let implausible = d.chars.min(word) < IMPLAUSIBLE_TRIGRAM;
     let mut found: HashMap<String, Scored> = HashMap::new();
-    let add = |cand: Vec<char>, cost: f32, ending: bool, found: &mut HashMap<String, Scored>| {
-        let s: String = cand.iter().collect();
-        if let Some(zipf) = d.words.get(&s) {
-            let e = found.entry(s).or_insert(Scored { zipf, cost, ending });
+    let add = |cand: &[char], cost: f32, ending: bool, found: &mut HashMap<String, Scored>| {
+        if let Some(zipf) = d.words.get_chars(cand) {
+            let e = found.entry(cand.iter().collect()).or_insert(Scored { zipf, cost, ending });
             if cost < e.cost {
                 e.cost = cost;
                 e.ending = ending;
             }
         }
     };
-    edits(d, &chars, loose, &mut |cand, cost, ending| add(cand, cost, ending, &mut found));
-    if found.is_empty() && loose && implausible && chars.len() >= 6 {
-        let mut first = Vec::new();
-        edits(d, &chars, false, &mut |cand, cost, ending| first.push((cand, cost, ending)));
-        for (cand, cost, ending) in first {
-            edits(d, &cand, false, &mut |c2, cost2, ending2| {
-                if cost + cost2 <= 1.4 {
-                    add(c2, cost + cost2, ending || ending2, &mut found)
-                }
+    edits(d, &chars, loose, f32::MAX, &mut |cand, cost, ending| add(cand, cost, ending, &mut found));
+    // This runs inside the keyboard hook, so the search for two edits is bounded.
+    if found.is_empty() && loose && implausible && (6..=MAX_TWO_EDITS_LEN).contains(&chars.len()) {
+        edits(d, &chars, false, f32::MAX, &mut |cand, cost, ending| {
+            edits(d, cand, false, TWO_EDITS_COST - cost, &mut |cand2, cost2, ending2| {
+                add(cand2, cost + cost2, ending || ending2, &mut found)
             });
-        }
+        });
     }
     let mut ranked: Vec<(String, Scored)> = found.into_iter().collect();
     ranked.sort_by(|a, b| b.1.score().total_cmp(&a.1.score()));
@@ -137,15 +136,37 @@ fn suggest(d: &LangData, word: &str, level: u8) -> Option<String> {
 
 /// Enumerates single edits of `w` with their costs and whether they touch the word ending.
 /// `loose` also allows replacing a letter with one from a non-neighbouring key.
-fn edits(d: &LangData, w: &[char], loose: bool, f: &mut dyn FnMut(Vec<char>, f32, bool)) {
+/// Edits that cost more than `budget` are skipped.
+fn edits(d: &LangData, w: &[char], loose: bool, budget: f32, f: &mut dyn FnMut(&[char], f32, bool)) {
     let n = w.len();
+    // Float sums like 0.9 + 0.5 must not miss the budget by a rounding error.
+    let affordable = |cost: f32| cost <= budget + 1e-4;
     let near = |a: char, b: char| d.neighbors.get(&a).is_some_and(|v| v.contains(&b));
+    let mut c = w.to_vec();
     // Swapped neighbours: "teh" -> "the".
-    for i in 0..n.saturating_sub(1) {
-        if w[i] != w[i + 1] {
-            let mut c = w.to_vec();
-            c.swap(i, i + 1);
-            f(c, 0.5, false);
+    if affordable(0.5) {
+        for i in 0..n.saturating_sub(1) {
+            if w[i] != w[i + 1] {
+                c.swap(i, i + 1);
+                f(&c, 0.5, false);
+                c.swap(i, i + 1);
+            }
+        }
+    }
+    // A wrong letter: a neighbouring key, or any key in loose mode.
+    if affordable(0.7) {
+        for i in 0..n {
+            for &l in &d.alphabet {
+                if l == w[i] {
+                    continue;
+                }
+                let cost = if near(w[i], l) { 0.7 } else if loose { 1.4 } else { continue };
+                if affordable(cost) {
+                    c[i] = l;
+                    f(&c, cost, i + 2 >= n);
+                }
+            }
+            c[i] = w[i];
         }
     }
     // An extra letter.
@@ -153,29 +174,25 @@ fn edits(d: &LangData, w: &[char], loose: bool, f: &mut dyn FnMut(Vec<char>, f32
         let dup = (i > 0 && w[i - 1] == w[i]) || (i + 1 < n && w[i + 1] == w[i]);
         let fat = (i > 0 && near(w[i - 1], w[i])) || (i + 1 < n && near(w[i + 1], w[i]));
         let cost = if dup { 0.4 } else if fat { 0.7 } else { 1.0 };
-        let mut c = w.to_vec();
-        c.remove(i);
-        f(c, cost, !dup && i + 2 >= n);
-    }
-    // A missed letter.
-    for i in 0..=n {
-        for &l in &d.alphabet {
-            let dup = (i > 0 && w[i - 1] == l) || (i < n && w[i] == l);
-            let mut c = w.to_vec();
-            c.insert(i, l);
-            f(c, if dup { 0.6 } else { 0.9 }, !dup && i + 1 >= n);
+        if affordable(cost) {
+            c.remove(i);
+            f(&c, cost, !dup && i + 2 >= n);
+            c.insert(i, w[i]);
         }
     }
-    // A wrong letter: a neighbouring key, or any key in loose mode.
-    for i in 0..n {
-        for &l in &d.alphabet {
-            if l == w[i] {
-                continue;
+    // A missed letter.
+    if affordable(0.6) {
+        for i in 0..=n {
+            c.insert(i, ' ');
+            for &l in &d.alphabet {
+                let dup = (i > 0 && w[i - 1] == l) || (i < n && w[i] == l);
+                let cost = if dup { 0.6 } else { 0.9 };
+                if affordable(cost) {
+                    c[i] = l;
+                    f(&c, cost, !dup && i + 1 >= n);
+                }
             }
-            let cost = if near(w[i], l) { 0.7 } else if loose { 1.4 } else { continue };
-            let mut c = w.to_vec();
-            c[i] = l;
-            f(c, cost, i + 2 >= n);
+            c.remove(i);
         }
     }
 }

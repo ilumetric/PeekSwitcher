@@ -107,6 +107,9 @@ pub enum Action {
     AutoChanged(bool),
     /// The user undid a correction of this word; add it to the exceptions.
     Learned(String),
+    /// The user went back and retyped the word we had corrected the way it was. Happening
+    /// again and again, it makes the word an exception.
+    Rejected(String),
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -170,6 +173,15 @@ struct Entry {
     opaque: bool,
 }
 
+/// A corrected word the user has gone back to edit or erase.
+#[derive(Clone, Debug)]
+struct Rework {
+    /// Folded word as the user had typed it.
+    typed: String,
+    /// What we made of it.
+    fixed: String,
+}
+
 impl Entry {
     fn lang(&self) -> Option<Lang> {
         self.strokes.last().map(|s| s.lang)
@@ -208,8 +220,20 @@ impl Mods {
         self.shift_l || self.shift_r
     }
 
+    fn ctrl(&self) -> bool {
+        self.ctrl_l || self.ctrl_r
+    }
+
+    fn alt(&self) -> bool {
+        self.alt_l || self.alt_r
+    }
+
+    fn meta(&self) -> bool {
+        self.meta_l || self.meta_r
+    }
+
     fn command(&self) -> bool {
-        self.ctrl_l || self.ctrl_r || self.alt_l || self.alt_r || self.meta_l || self.meta_r
+        self.ctrl() || self.alt() || self.meta()
     }
 }
 
@@ -319,12 +343,16 @@ pub struct Engine {
     cur_sentence: bool,
     /// The last finished word ended a sentence: the next one starts with a capital.
     sentence: bool,
+    /// The word being edited or retyped replaces one we had corrected.
+    rework: Option<Rework>,
     run: Vec<Entry>,
     window: u64,
     mods: Mods,
     gesture: Gesture,
     /// Keys whose key-down we swallowed: their key-up is swallowed too.
     swallowed: Vec<Code>,
+    /// The last key pressed and not released yet: another key-down of it is auto-repeat.
+    pressed: Option<Code>,
     job: Option<(u64, u64)>,
     next_job: u64,
     held_replay: VecDeque<RawKey>,
@@ -344,11 +372,13 @@ impl Engine {
             cur_manual: false,
             cur_sentence: false,
             sentence: false,
+            rework: None,
             run: Vec::new(),
             window: 0,
             mods: Mods::default(),
             gesture: Gesture::default(),
             swallowed: Vec::new(),
+            pressed: None,
             job: None,
             next_job: 0,
             held_replay: VecDeque::new(),
@@ -382,6 +412,7 @@ impl Engine {
         self.cur_manual = false;
         self.cur_sentence = false;
         self.sentence = false;
+        self.rework = None;
         self.run.clear();
     }
 
@@ -415,6 +446,10 @@ impl Engine {
             }
         }
         self.process(ev, &mut out);
+        if ev.down && !out.swallow {
+            // The application saw this key go down, so it must see it go up as well.
+            self.swallowed.retain(|&c| c != ev.code);
+        }
         self.flush(ev.time, &mut out);
         out
     }
@@ -481,16 +516,32 @@ impl Engine {
         out.actions.push(Action::Job(Job { id: self.next_job, ops }));
     }
 
-    fn process(&mut self, ev: &KeyEvent, out: &mut Output) {
-        if ev.excluded {
-            self.passive(ev, out);
-            return;
+    /// Keeps the key from the application, its key-up included.
+    fn swallow(&mut self, code: Code, out: &mut Output) {
+        if !self.swallowed.contains(&code) {
+            self.swallowed.push(code);
         }
-        if !ev.down {
+        out.swallow = true;
+    }
+
+    fn process(&mut self, ev: &KeyEvent, out: &mut Output) {
+        let repeat = ev.down && self.pressed == Some(ev.code);
+        if ev.down {
+            self.pressed = Some(ev.code);
+        } else {
+            if self.pressed == Some(ev.code) {
+                self.pressed = None;
+            }
             if let Some(i) = self.swallowed.iter().position(|&c| c == ev.code) {
                 self.swallowed.swap_remove(i);
                 out.swallow = true;
             }
+        }
+        if ev.excluded {
+            self.passive(ev);
+            return;
+        }
+        if !ev.down {
             if ev.code.is_modifier() {
                 self.on_modifier(ev, out);
             }
@@ -514,8 +565,13 @@ impl Engine {
                 return;
             }
         }
-        if self.mods.command() || ev.excluded {
-            self.reset();
+        if self.mods.command() {
+            match ev.code {
+                // Win+Space only switches the layout: the caret stays where it was.
+                Code::Space if !self.mods.ctrl() && !self.mods.alt() => {}
+                Code::Backspace if !self.mods.alt() && !self.mods.meta() => self.on_delete_word(),
+                _ => self.reset(),
+            }
             return;
         }
         let Some(lang) = ev.layout else {
@@ -529,8 +585,7 @@ impl Engine {
                     if self.cur_sentence && !self.mods.shift() && self.capital(c, ev.caps, lang) {
                         // First letter of a sentence: type it with Shift instead.
                         self.cur.push(Stroke { code: c, shift: true, caps: ev.caps, lang });
-                        self.swallowed.push(c);
-                        out.swallow = true;
+                        self.swallow(c, out);
                         self.start_job(vec![Op::Type(vec![TypeItem::Key(c, true)], lang)], ev.time, out);
                         return;
                     }
@@ -540,7 +595,7 @@ impl Engine {
                     self.reset();
                 }
             }
-            Code::Space | Code::Enter | Code::Tab => self.on_boundary(ev, lang, out),
+            Code::Space | Code::Enter | Code::Tab => self.on_boundary(ev, lang, repeat, out),
             Code::Backspace => self.on_backspace(),
             _ => self.reset(),
         }
@@ -548,13 +603,7 @@ impl Engine {
 
     /// Silent mode: keeps modifier and Shift state current (so nothing is stuck when typing
     /// resumes), but no gesture fires and nothing is typed.
-    fn passive(&mut self, ev: &KeyEvent, out: &mut Output) {
-        if !ev.down {
-            if let Some(i) = self.swallowed.iter().position(|&c| c == ev.code) {
-                self.swallowed.swap_remove(i);
-                out.swallow = true;
-            }
-        }
+    fn passive(&mut self, ev: &KeyEvent) {
         if ev.code.is_modifier() {
             self.mods.set(ev.code, ev.down);
         }
@@ -608,6 +657,8 @@ impl Engine {
         if self.cur.pop().is_some() {
             if self.cur.is_empty() {
                 self.sentence = std::mem::take(&mut self.cur_sentence);
+                // Erased completely: whatever comes next is a new word.
+                self.cur_manual = false;
             }
             return;
         }
@@ -617,6 +668,7 @@ impl Engine {
                     // The caret is back at the end of the previous word: continue editing it.
                     let e = self.run.pop().unwrap();
                     self.sentence = false;
+                    self.rework = self.rework_of(&e);
                     if !e.opaque {
                         self.cur_manual = e.original.is_some();
                         self.cur = e.strokes;
@@ -626,6 +678,28 @@ impl Engine {
             }
         }
         self.reset();
+    }
+
+    /// Ctrl+Backspace. Applications disagree about what exactly it erases, so the typed
+    /// context is dropped; only the corrected word it has erased is remembered.
+    fn on_delete_word(&mut self) {
+        let rework = match self.cur.is_empty() {
+            true => self.run.last().and_then(|e| self.rework_of(e)),
+            false => self.rework.take(),
+        };
+        self.reset();
+        self.rework = rework;
+    }
+
+    fn rework_of(&self, e: &Entry) -> Option<Rework> {
+        Some(Rework { typed: e.learn.clone()?, fixed: self.core_word(&e.strokes)? })
+    }
+
+    /// The word on screen without the punctuation around it.
+    fn core_word(&self, strokes: &[Stroke]) -> Option<String> {
+        let chars: Vec<char> = self.render(strokes)?.chars().collect();
+        let (s, e) = word_bounds(&chars, strokes.first()?.lang);
+        Some(chars[s..e].iter().collect())
     }
 
     fn push_entry(&mut self, entry: Entry) {
@@ -659,12 +733,15 @@ impl Engine {
             .collect()
     }
 
-    fn on_boundary(&mut self, ev: &KeyEvent, lang: Lang, out: &mut Output) {
+    fn on_boundary(&mut self, ev: &KeyEvent, lang: Lang, repeat: bool, out: &mut Output) {
         let trigger = Stroke { code: ev.code, shift: self.mods.shift(), caps: ev.caps, lang };
         let ends_line = ev.code != Code::Space;
         let prev_space = std::mem::replace(&mut self.last_space, if ends_line { 0 } else { ev.time });
         if self.cur.is_empty() {
-            if !ends_line && prev_space != 0 && ev.time.saturating_sub(prev_space) <= DOUBLE_SPACE_MS && self.period_after_word(ev, lang, out) {
+            self.cur_manual = false;
+            self.rework = None;
+            let double = !ends_line && !repeat && prev_space != 0 && ev.time.saturating_sub(prev_space) <= DOUBLE_SPACE_MS;
+            if double && self.period_after_word(ev, lang, out) {
                 return;
             }
             match self.run.last_mut() {
@@ -674,7 +751,15 @@ impl Engine {
             return;
         }
         let strokes = std::mem::take(&mut self.cur);
-        let manual = std::mem::take(&mut self.cur_manual);
+        let mut manual = std::mem::take(&mut self.cur_manual);
+        if let Some(r) = self.rework.take() {
+            let word = self.core_word(&strokes);
+            if word.is_some_and(|w| w != r.fixed && fold_str(&w) == r.typed) {
+                // The user insists on what they typed: do not correct it again.
+                manual = true;
+                out.actions.push(Action::Rejected(r.typed));
+            }
+        }
         let capitalize = std::mem::take(&mut self.cur_sentence);
         let plan = self.plan_word(&strokes, manual, capitalize);
         let plan = match plan {
@@ -727,8 +812,7 @@ impl Engine {
         if plan.typo_fixed && !plan.switched {
             ops.push(Op::Sound(Sound::Typo));
         }
-        self.swallowed.push(ev.code);
-        out.swallow = true;
+        self.swallow(ev.code, out);
         self.start_job(ops, ev.time, out);
 
         self.sentence = ends_sentence(&plan.result);
@@ -748,7 +832,7 @@ impl Engine {
 
     /// macOS-style "word␣␣" -> "word.␣": replaces the space just typed after a word.
     fn period_after_word(&mut self, ev: &KeyEvent, lang: Lang, out: &mut Output) -> bool {
-        if !self.cfg.double_space_period || ev.excluded {
+        if !self.cfg.double_space_period {
             return false;
         }
         let Some(e) = self.run.last() else { return false };
@@ -759,8 +843,7 @@ impl Engine {
         }
         let mut items = self.items_for(".", lang, ev.caps);
         items.push(TypeItem::Key(Code::Space, self.mods.shift()));
-        self.swallowed.push(ev.code);
-        out.swallow = true;
+        self.swallow(ev.code, out);
         self.start_job(vec![Op::Backspace(1), Op::Type(items, lang), Op::Sound(Sound::Period)], ev.time, out);
         // The sentence is finished; there is no word left to convert.
         self.run.clear();
@@ -802,6 +885,7 @@ impl Engine {
         let (s, e) = word_bounds(&chars, lang);
         let mut word: String = chars[s..e].iter().collect();
         let mut typo_fixed = false;
+        let mut yo_fixed = false;
         let exception = self.cfg.exceptions.contains(&fold_str(&word));
         if !word.is_empty() && !exception && is_clean_word(&chars[s..e], lang) {
             let data = self.model.lang(lang);
@@ -814,6 +898,7 @@ impl Engine {
             if self.cfg.yo && lang == Lang::Ru {
                 if let Some(y) = self.model.yo.apply(&word) {
                     word = y;
+                    yo_fixed = true;
                 }
             }
         }
@@ -828,12 +913,14 @@ impl Engine {
         if result == shown {
             return Err(defer);
         }
+        // An exception would not stop a sentence from starting with a capital letter.
+        let learn = learn.filter(|_| switched || typo_fixed || yo_fixed);
         Ok(Plan { result, lang, switched, typo_fixed, learn })
     }
 
     /// Double Shift: convert the word being typed, the last word, or the selection.
     fn manual_convert(&mut self, ev: &KeyEvent, out: &mut Output) {
-        if ev.excluded || self.job.is_some() {
+        if self.job.is_some() {
             return;
         }
         let layout = ev.layout;
@@ -898,7 +985,6 @@ impl Engine {
     }
 }
 
-
 /// The text ends a sentence: ". ! ?" (possibly before closing quotes or brackets), but not an
 /// ellipsis, an initial ("А. С."), an abbreviation ("т.е.", "e.g.", "ул.") or a domain.
 fn ends_sentence(text: &str) -> bool {
@@ -910,11 +996,8 @@ fn ends_sentence(text: &str) -> bool {
                 return false;
             }
             let token = t.trim_end_matches('.').trim_start_matches(|c: char| !c.is_alphanumeric());
-            let lower = fold_str(token);
-            !token.is_empty()
-                && !token.contains('.')
-                && !(token.chars().count() == 1 && token.chars().all(char::is_alphabetic))
-                && !is_abbreviation(&lower)
+            let initial = token.chars().count() == 1 && token.chars().all(char::is_alphabetic);
+            !token.is_empty() && !token.contains('.') && !initial && !is_abbreviation(&fold_str(token))
         }
         _ => false,
     }

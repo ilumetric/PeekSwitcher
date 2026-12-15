@@ -1,7 +1,16 @@
 //! User settings, persisted as JSON by the app. Unknown or missing fields fall back to defaults,
 //! so old settings files keep working when new options appear.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
+
+use crate::text::fold_str;
+
+/// A word becomes an exception after its correction has been changed back by hand this many times.
+pub const REJECTIONS_TO_LEARN: u32 = 3;
+/// Only the most recent candidates are remembered.
+const MAX_CANDIDATES: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -41,6 +50,12 @@ pub struct Settings {
     pub exception_apps: Vec<String>,
     /// Words that are never converted or corrected.
     pub exception_words: Vec<String>,
+    /// Words on their way to the exceptions: how many times the user changed our correction
+    /// back, most recent last.
+    pub rejected_words: Vec<(String, u32)>,
+    /// Window size in logical pixels, 0 = default.
+    pub window_width: u32,
+    pub window_height: u32,
 }
 
 impl Default for Settings {
@@ -66,6 +81,9 @@ impl Default for Settings {
                 .map(String::from)
                 .to_vec(),
             exception_words: Vec::new(),
+            rejected_words: Vec::new(),
+            window_width: 0,
+            window_height: 0,
         }
     }
 }
@@ -84,13 +102,74 @@ impl Settings {
         for app in &mut self.exception_apps {
             *app = app.trim().to_lowercase();
         }
-        self.exception_apps.retain(|a| !a.is_empty());
-        self.exception_apps.dedup();
+        let mut seen = HashSet::new();
+        self.exception_apps.retain(|a| !a.is_empty() && seen.insert(a.clone()));
         for w in &mut self.exception_words {
             *w = w.trim().to_string();
         }
-        self.exception_words.retain(|w| !w.is_empty());
-        self.exception_words.dedup();
+        let mut seen = HashSet::new();
+        self.exception_words.retain(|w| !w.is_empty() && seen.insert(fold_str(w)));
+        self.rejected_words.retain(|(w, _)| !seen.contains(w));
+        let extra = self.rejected_words.len().saturating_sub(MAX_CANDIDATES);
+        self.rejected_words.drain(..extra);
         self
+    }
+
+    /// Adds a word the switcher must not touch. Case and «ё» do not matter.
+    pub fn add_exception_word(&mut self, word: &str) {
+        let word = word.trim();
+        let folded = fold_str(word);
+        self.rejected_words.retain(|(w, _)| *w != folded);
+        if !word.is_empty() && !self.exception_words.iter().any(|w| fold_str(w) == folded) {
+            self.exception_words.push(word.to_string());
+        }
+    }
+
+    /// Counts a correction the user changed back by hand. Returns whether the word has
+    /// become an exception.
+    pub fn reject_correction(&mut self, word: &str) -> bool {
+        let folded = fold_str(word);
+        let known = self.rejected_words.iter().position(|(w, _)| *w == folded);
+        let count = 1 + known.map_or(0, |i| self.rejected_words.remove(i).1);
+        if count >= REJECTIONS_TO_LEARN {
+            self.add_exception_word(word);
+            return true;
+        }
+        self.rejected_words.push((folded, count));
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn third_rejection_makes_an_exception() {
+        let mut s = Settings::default();
+        assert!(!s.reject_correction("ghbdtn"));
+        assert!(!s.reject_correction("teh"));
+        assert!(!s.reject_correction("ghbdtn"));
+        assert!(s.exception_words.is_empty());
+        assert!(s.reject_correction("ghbdtn"));
+        assert_eq!(s.exception_words, ["ghbdtn"]);
+        assert_eq!(s.rejected_words, [("teh".to_string(), 1)]);
+    }
+
+    #[test]
+    fn exceptions_are_unique() {
+        let mut s = Settings::default();
+        for w in ["Ещё", "еще", " ", "foo", "FOO"] {
+            s.add_exception_word(w);
+        }
+        assert_eq!(s.exception_words, ["Ещё", "foo"]);
+        s.exception_words = ["a", "b", "A"].map(String::from).to_vec();
+        assert_eq!(s.normalized().exception_words, ["a", "b"]);
+    }
+
+    #[test]
+    fn old_settings_files_load() {
+        let s: Settings = serde_json::from_str(r#"{"auto_switch": false}"#).unwrap();
+        assert_eq!(s, Settings { auto_switch: false, ..Settings::default() });
     }
 }

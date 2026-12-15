@@ -78,6 +78,9 @@ pub fn run(shared: Arc<Shared>, engine: Engine, jobs: mpsc::Sender<Job>, ready: 
         let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), module, 0);
         let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), module, 0);
         if kb.is_null() {
+            if !mouse.is_null() {
+                UnhookWindowsHookEx(mouse);
+            }
             let _ = ready.send(Err("SetWindowsHookEx(WH_KEYBOARD_LL) failed".into()));
             return;
         }
@@ -170,6 +173,9 @@ fn dispatch(ctx: &mut Ctx, actions: Vec<Action>) {
             }
             Action::Learned(word) => {
                 let _ = ctx.shared.events.send(Event::Learned(word));
+            }
+            Action::Rejected(word) => {
+                let _ = ctx.shared.events.send(Event::Rejected(word));
             }
         }
     }

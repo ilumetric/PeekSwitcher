@@ -14,6 +14,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 /// Formats backed by GDI objects rather than memory; they cannot be copied byte by byte.
 const GDI_FORMATS: [u32; 8] = [2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E];
 
+/// GDI handles in private formats (CF_GDIOBJFIRST..=CF_GDIOBJLAST).
+const GDI_PRIVATE: std::ops::RangeInclusive<u32> = 0x300..=0x3FF;
+
 pub struct Saved(Vec<(u32, Vec<u8>)>);
 
 /// Owns a message-only window: setting clipboard data requires an owner window.
@@ -79,7 +82,7 @@ impl Clipboard {
         unsafe {
             let mut format = EnumClipboardFormats(0);
             while format != 0 {
-                if !GDI_FORMATS.contains(&format) {
+                if !GDI_FORMATS.contains(&format) && !GDI_PRIVATE.contains(&format) {
                     let h = GetClipboardData(format);
                     if !h.is_null() {
                         let size = GlobalSize(h);

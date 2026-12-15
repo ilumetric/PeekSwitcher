@@ -9,9 +9,7 @@ use std::sync::{Mutex, OnceLock};
 fn file() -> Option<&'static Mutex<File>> {
     static FILE: OnceLock<Option<Mutex<File>>> = OnceLock::new();
     FILE.get_or_init(|| {
-        if std::env::var_os("PEK_DEBUG").is_none() {
-            return None;
-        }
+        std::env::var_os("PEK_DEBUG")?;
         let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf()));
         let open = |dir: std::path::PathBuf| OpenOptions::new().create(true).append(true).open(dir.join("pek-debug.log")).ok();
         exe_dir.and_then(open).or_else(|| open(std::env::temp_dir())).map(Mutex::new)

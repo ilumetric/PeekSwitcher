@@ -12,12 +12,12 @@ name = "PeekSwitcher"
 path = "src/main.rs"
 
 [build-dependencies]
-slint-build = "1"
+slint-build = "1.18"
 embed-resource = "3"
 
 [dependencies]
 # The software renderer keeps memory low; this small window needs no GPU.
-slint = { version = "1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06"] }
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06"] }
 raw-window-handle = "0.6"
 tray-icon = "0.24"
 png = "0.18"

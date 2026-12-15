@@ -26,6 +26,8 @@ pub enum Event {
     AutoChanged(bool),
     /// The user undid a correction; the word should be saved as an exception.
     Learned(String),
+    /// The user changed our correction of this word back by hand.
+    Rejected(String),
 }
 
 pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
@@ -96,7 +98,6 @@ pub fn single_instance(name: &str, on_activate: Box<dyn Fn() + Send>) -> bool {
     imp::single_instance(name, on_activate)
 }
 
-/// Brings this app's window with the given title to the front.
 /// Sets the window's small and big icons from the executable's icon resource.
 pub fn set_window_icons(hwnd: isize) {
     imp::set_window_icons(hwnd)
@@ -113,6 +114,7 @@ pub fn work_area() -> Option<(i32, i32, i32, i32, f32)> {
     imp::work_area()
 }
 
+/// Brings this app's window with the given title to the front.
 pub fn bring_to_front(title: &str) {
     imp::bring_to_front(title)
 }

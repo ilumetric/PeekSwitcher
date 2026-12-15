@@ -19,8 +19,12 @@ pub fn fold_str(s: &str) -> String {
 
 /// FNV-1a over folded characters: dictionaries store only these hashes.
 pub fn hash_folded(s: &str) -> u64 {
+    hash_folded_chars(s.chars())
+}
+
+pub fn hash_folded_chars(chars: impl Iterator<Item = char>) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for c in s.chars() {
+    for c in chars {
         let mut buf = [0u8; 4];
         for b in fold(c).encode_utf8(&mut buf).bytes() {
             h ^= b as u64;
@@ -96,6 +100,18 @@ pub fn is_clean_word(word: &[char], lang: Lang) -> bool {
     true
 }
 
+/// Common abbreviations written with a period mid-sentence ("ул.", "см.", "Dr."), folded.
+/// They are rare as dictionary words, so they also count as known words for the detector.
+const ABBREVIATIONS: &[&str] = &[
+    "mr", "mrs", "ms", "dr", "prof", "vs", "st", "jr", "sr", "inc", "ltd", "approx", "др", "пр", "см", "стр", "ул",
+    "им", "тыс", "млн", "млрд", "руб", "коп", "гг", "вв", "напр", "проф", "акад", "доц", "обл", "пос", "ср", "англ",
+    "рус", "мин", "макс", "тел", "рис", "табл",
+];
+
+pub fn is_abbreviation(folded: &str) -> bool {
+    ABBREVIATIONS.contains(&folded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,16 +130,4 @@ mod tests {
         assert!(is_clean_word(&w, Lang::En));
         assert!(!is_clean_word(&w, Lang::Ru));
     }
-}
-
-/// Common abbreviations written with a period mid-sentence ("ул.", "см.", "Dr."), folded.
-/// They are rare as dictionary words, so they also count as known words for the detector.
-const ABBREVIATIONS: &[&str] = &[
-    "mr", "mrs", "ms", "dr", "prof", "vs", "st", "jr", "sr", "inc", "ltd", "approx", "др", "пр", "см", "стр", "ул",
-    "им", "тыс", "млн", "млрд", "руб", "коп", "гг", "вв", "напр", "проф", "акад", "доц", "обл", "пос", "ср", "англ",
-    "рус", "мин", "макс", "тел", "рис", "табл",
-];
-
-pub fn is_abbreviation(folded: &str) -> bool {
-    ABBREVIATIONS.contains(&folded)
 }
