@@ -3519,7 +3519,7 @@ dependencies = [
 
 [[package]]
 name = "peekswitcher"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embed-resource",
  "pek-core",
@@ -3535,7 +3535,7 @@ dependencies = [
 
 [[package]]
 name = "pek-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3543,7 +3543,7 @@ dependencies = [
 
 [[package]]
 name = "pek-platform"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pek-core",
  "windows-sys 0.61.2",
